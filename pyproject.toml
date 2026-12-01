@@ -15,17 +15,17 @@ requires-python = ">=3.11,<3.15"
 # (`pip install "holobench[full]"`).
 dependencies = [
     "numpy>=1.0,<=2.5.1",
-    "param>=2.0,<=2.4.2",
+    "param>=2.0,<=2.5.0",
     "diskcache>=5.6,<=5.6.3",
     "xarray>=2023.7,<=2026.9.0",
-    "pandas>=2.0,<=3.1.0",
-    "strenum>=0.4.0,<=0.4.15",
+    "pandas>=2.0,<=3.1.1",
+    "strenum>=0.4.0,<=0.5.0",
     # The evidence PNGs (`bencher compare` / `bencher ab`) and the svg backend.
     "matplotlib>=3.7,<=3.11.2",
     # The scorecard templates.
     "jinja2>=3.0,<=3.1.6",
     # `import bencher` needs it (bencher/variables/inputs.py, for YamlSweep).
-    "pyyaml>=6.0,<=6.0.3",
+    "pyyaml>=6.0,<=6.0.4",
 ]
 
 [project.urls]
@@ -79,10 +79,10 @@ holobench = { path = ".", editable = true }
 # names what a light install lacks; test/test_packaging.py keeps the two in step.
 full = [
     "holoviews>=1.15,<=1.23.2",
-    "hvplot>=0.12.0,<=0.12.2",
-    "panel>=1.9.0,<=1.9.4",
-    "optuna>=3.2,<=5.0.0",
-    "plotly>=5.15,<=7.1.0",
+    "hvplot>=0.12.0,<=0.13.0",
+    "panel>=1.9.0,<=1.9.5",
+    "optuna>=3.2,<=5.1.0",
+    "plotly>=5.15,<=7.2.0",
     "scikit-learn>=1.2,<=1.9.1",
     "moviepy>=2.1.2,<=2.2.1",
 ]
@@ -124,7 +124,7 @@ docs = [
 #at most three minors; every one is resolved by an environment and tested: the floor
 #by `rerun-floor`, the middle by `rerun-mid`, the ceiling by the default env. Widen
 #this only with a job to match.
-rerun = ["rerun-sdk>=0.40.0,<0.43", "rerun-notebook>=0.40.0,<0.43"]
+rerun = ["rerun-sdk>=0.40.0,<0.45", "rerun-notebook>=0.40.0,<0.45"]
 
 #draws the svg backend's panels with seaborn (beeswarms, boxes, violins, densities);
 #without it the svg backend draws the same charts with plain matplotlib
