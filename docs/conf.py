@@ -55,3 +55,8 @@ html_extra_path = ["_extra"] if _extra_dir.is_dir() else []
 
 autoapi_dirs = ["../bencher"]
 autoapi_ignore = ["*example_*", "*example*", "*experimental*"]
+
+# autoapi already documents every class attribute. Render a docstring's "Attributes:"
+# section as :ivar: fields on the class, not as a second ".. attribute::" entry, so the
+# same attribute is not described twice on one page.
+napoleon_use_ivar = True

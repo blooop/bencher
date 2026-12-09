@@ -42,16 +42,19 @@ class RerunResult(BenchResultBase):
     Mapping strategy (three phases):
 
     **Phase 0 - over_time** (the only rerun timeline):
+
     - If ``over_time`` is present it is iterated as the ``log_tick`` timeline.
     - All other data is logged statically (no timeline scrubber unless
       ``over_time`` is used).
 
     **Phase A - Peel categorical dims** as entity-tree branches:
+
     - If cats AND floats exist: peel ALL cats as entity branches.
     - If cats ONLY (no floats): peel cats until exactly 1 remains
       (the last cat becomes the BarChart axis).
 
     **Phase B - Handle remaining float dims**:
+
     - 0 dims -> ``rr.Scalars`` (scalar value)
     - 1 dim, cat -> ``rr.BarChart``
     - 1 dim, float (no over_time) -> line graph via ``_log_line_graph``
