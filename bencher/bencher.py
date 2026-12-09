@@ -903,6 +903,22 @@ class Bench(BenchPlotServer):
         Raises:
             FileNotFoundError: If only_plot=True and no cached results exist
         """
+        try:
+            return self._run_sweep(bench_cfg, run_cfg, time_src, sample_order)
+        finally:
+            # The benchmark_inputs and history caches each hold an open sqlite
+            # connection. Close them when the sweep ends, also when it raises;
+            # the next sweep on this Bench opens them again on first access.
+            self._collector.close_caches()
+
+    def _run_sweep(
+        self,
+        bench_cfg: BenchCfg,
+        run_cfg: BenchRunCfg,
+        time_src: datetime | None,
+        sample_order: SampleOrder,
+    ) -> BenchResult:
+        """Body of :meth:`run_sweep`; the caller closes the collector caches."""
         timings = SweepTimings()
 
         if caches_disabled_by_env():

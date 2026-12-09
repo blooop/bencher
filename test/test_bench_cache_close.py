@@ -1,0 +1,57 @@
+"""A sweep closes the result-collector caches it opened, and the next sweep reopens them."""
+
+import gc
+import warnings
+
+import pytest
+
+import bencher as bn
+
+
+class CloseSweep(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=3)
+    out = bn.ResultFloat()
+
+    def benchmark(self):
+        self.out = self.x * 2
+
+
+class FailingSweep(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
+    out = bn.ResultFloat()
+
+    def benchmark(self):
+        raise RuntimeError("benchmark failed")
+
+
+def _resource_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    return [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+def test_two_sweeps_on_one_bench_leave_no_open_database(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(cache_results=True, auto_plot=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        bench = CloseSweep().to_bench(run_cfg)
+        first = bench.plot_sweep("close_twice")
+        assert bench._collector._benchmark_cache is None
+        assert bench._collector._history_cache is None
+
+        # The second sweep on the same Bench reopens the cache and reads the first result.
+        second = bench.plot_sweep("close_twice")
+        assert bench._collector._benchmark_cache is None
+        assert second.ds["out"].values.tolist() == first.ds["out"].values.tolist()
+
+        del bench, first, second
+        gc.collect()
+    assert _resource_warnings(caught) == []
+
+
+def test_failed_sweep_closes_collector_caches(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    bench = FailingSweep().to_bench(bn.BenchRunCfg(cache_results=True, auto_plot=False))
+    with pytest.raises(RuntimeError, match="benchmark failed"):
+        bench.plot_sweep("close_on_error")
+    assert bench._collector._benchmark_cache is None
+    assert bench._collector._history_cache is None
