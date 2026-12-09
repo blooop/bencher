@@ -65,7 +65,7 @@ def _cors_static_handler() -> type[StaticFileHandler]:
         # tornado 6.6 types RequestHandler.options as an assignable Callable attribute
         # (default _unimplemented_method), so ty reads a method override as narrowing
         # what may be written to it. Tornado dispatches to it as a method either way.
-        def options(self, *_args: str, **_kwargs: str) -> None:  # ty: ignore[invalid-mutable-override]
+        def options(self, *_args: str, **_kwargs: str) -> None:  # ty: ignore[incompatible-mutable-override]
             self.set_status(204)
             self.finish()
 
@@ -204,7 +204,7 @@ class BenchPlotServer:
 
         # pn.serve returns a StoppableThread when threaded=True and a bokeh Server
         # otherwise; `threading.Thread` named only the first (plan 23 P12).
-        return pn.serve(plots_instance, **serve_kwargs)  # ty: ignore[invalid-return-type]
+        return pn.serve(plots_instance, **serve_kwargs)  # ty: ignore[invalid-explicit-return]
 
     @staticmethod
     def _rrd_extra_patterns() -> list:

@@ -33,7 +33,7 @@ MUST_NOT_BE_IGNORED = {
     "type-assertion-failure": "exhaustive `match` checking (plan 23 D2)",
     # Tier B. Each was paid for by fixing a representation rather than by annotating, so
     # re-ignoring one re-permits the shape that produced the diagnostics.
-    "invalid-return-type": "the ReduceType exhaustiveness proof (plan 23 P12)",
+    "invalid-explicit-return": "the ReduceType exhaustiveness proof (plan 23 P12)",
     "not-iterable": "optional-list fields that mean `[]` (plan 23 P12b)",
     "no-matching-overload": "Tier B (plan 23 P12b)",
     "unsupported-operator": "operations on optionals, incl. the registry `exc` shadow "
@@ -41,14 +41,14 @@ MUST_NOT_BE_IGNORED = {
     "possibly-missing-attribute": "the total public surface for optional extras (plan 23 P12b)",
     # Tier A. Each sits at <=6 diagnostics, so a reappearance here is a regression rather
     # than a pragmatic concession.
-    "call-non-callable": "Tier A (plan 23 P1)",
+    "not-callable": "Tier A (plan 23 P1)",
     "call-top-callable": "Tier A (plan 23 P1)",
     "inconsistent-mro": "Tier A (plan 23 P1)",
-    "invalid-method-override": "Tier A (plan 23 P1)",
+    "incompatible-method-override": "Tier A (plan 23 P1)",
     "invalid-parameter-default": "Tier A (plan 23 P1)",
     "missing-argument": "Tier A (plan 23 P1)",
     "too-many-positional-arguments": "Tier A (plan 23 P1)",
-    "unresolved-import": "Tier A (plan 23 P1)",
+    "import-not-found": "Tier A (plan 23 P1)",
     "unresolved-reference": "Tier A (plan 23 P1)",
 }
 
