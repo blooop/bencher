@@ -117,7 +117,7 @@ def hash_sha1(var: Any) -> str:
     """
     if hasattr(var, "__bencher_hash__") and callable(var.__bencher_hash__):
         var = var.__bencher_hash__()
-    return hashlib.sha1(str(var).encode("ASCII"), usedforsecurity=False).hexdigest()
+    return hashlib.sha1(str(var).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def capitalise_words(message: str) -> str:
