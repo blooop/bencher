@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 try:
     # scoop is an optional extra and is not in the default environment; the
     # except-ImportError below is the intended handling.
-    from scoop import futures as scoop_future_executor  # ty: ignore[unresolved-import]
+    from scoop import futures as scoop_future_executor  # ty: ignore[import-not-found]
 except ImportError:
     scoop_future_executor = None
 

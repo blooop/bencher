@@ -925,7 +925,7 @@ def _draw_surface(
     gx, gy = np.meshgrid(da[x_dim].values.astype(float), da[y_dim].values.astype(float))
     mean = da.mean(_REPEAT) if _REPEAT in da.dims else da
     z = mean.transpose(y_dim, x_dim).values.astype(float)
-    surface = ax.plot_surface(  # ty: ignore[unresolved-attribute] - 3D axes
+    surface = ax.plot_surface(  # ty: ignore[missing-attribute] - 3D axes
         gx,
         gy,
         z,
@@ -975,11 +975,11 @@ def _decorate_surface(
     ax.set_title(title)
     ax.set_xlim(xs.min(), xs.max())
     ax.set_ylim(ys.min(), ys.max())
-    ax.set_zlim(ctx.lo - margin, ctx.hi + margin)  # ty: ignore[unresolved-attribute]
+    ax.set_zlim(ctx.lo - margin, ctx.hi + margin)  # ty: ignore[missing-attribute]
     ax.set_xlabel(x_dim)
     ax.set_ylabel(y_dim)
     # The colour bar names the value; a z label would sit outside the figure.
-    ax.view_init(elev=28, azim=-60)  # ty: ignore[unresolved-attribute]
+    ax.view_init(elev=28, azim=-60)  # ty: ignore[missing-attribute]
     # Shrunk a little so the tick labels stay inside the axes' box, clear of a neighbour.
     ax.set_box_aspect(None, zoom=0.85)  # ty: ignore[unknown-argument]
     if _style().sns is not None:

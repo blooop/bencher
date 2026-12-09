@@ -56,7 +56,7 @@ def _sigterm_handler(signum: int, frame: FrameType | None) -> None:
     """Handle SIGTERM so servers are stopped even when the process is killed."""
     _shutdown_all_servers()
     if _prev_sigterm_handler not in (signal.SIG_DFL, signal.SIG_IGN, None):
-        _prev_sigterm_handler(signum, frame)  # type: ignore[misc]  # ty: ignore[call-non-callable]
+        _prev_sigterm_handler(signum, frame)  # type: ignore[misc]  # ty: ignore[not-callable]
     else:
         sys.exit(128 + signum)
 
