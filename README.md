@@ -32,6 +32,12 @@ sweeps, claims, `bencher compare`, `bencher ab` and the scorecard, without the p
 stack. Before holobench 2.0, plain `pip install holobench` installed everything; if you
 plot, add `[full]`.
 
+> **Security: use only a cache directory that you created.** The `cachedir/` that bencher
+> writes holds pickles, and bencher loads them, so anyone who can write that directory can
+> run code in your process. The `diskcache` dependency has a known issue of this kind
+> (CVE-2025-69872) with no fixed release yet. Never restore a cache directory from an
+> untrusted source, for example a CI cache that a pull request from a fork can write.
+
 ```python
 import math
 
