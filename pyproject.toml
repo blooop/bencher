@@ -8,6 +8,16 @@ readme = "README.md"
 license = "MIT"
 
 requires-python = ">=3.11,<3.15"
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 
 # `pip install holobench` is the light install: sweeps, claims, `bencher compare`,
 # `bencher ab`, the evidence PNGs and the scorecard. The plotting stack, the report
@@ -38,7 +48,7 @@ bencher = "bencher.render:main"
 
 [tool.pixi.workspace]
 channels = ["conda-forge", "https://prefix.dev/blooop"]
-platforms = [{ platform = "linux-64", glibc = "2.31" }]
+platforms = [{ subdir = "linux-64", glibc = "2.31" }]
 
 [tool.pixi.dependencies]
 python = ">=3.11"
