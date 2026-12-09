@@ -106,7 +106,7 @@ test = [
     # Pinned exactly: ty is pre-1.0 and the gate's meaning depends on per-rule defaults
     # (see test_ty_gate.py's OFF_BY_DEFAULT_IN_TY). On a bump: `pixi update ty`, then
     # re-run test/test_ty_gate.py.
-    "ty>=0.0.66,<=0.0.112",
+    "ty>=0.0.112,<=0.0.112",
 ]
 
 docs = [
@@ -296,16 +296,16 @@ tmp_path_retention_count = 0
 # rules move out of it over time and never back in. Two rules are exempt by design and
 # stay forever (see "Permanently ignored").
 #
-# Tier A (enabled -- plan 23 P1): call-non-callable, call-top-callable, inconsistent-mro,
-#   invalid-method-override, invalid-parameter-default, missing-argument,
-#   too-many-positional-arguments, unresolved-import, unresolved-reference.
+# Tier A (enabled -- plan 23 P1): not-callable, call-top-callable, inconsistent-mro,
+#   incompatible-method-override, invalid-parameter-default, missing-argument,
+#   too-many-positional-arguments, import-not-found, unresolved-reference.
 #   Deliberately absent from this file: they are errors everywhere except the paths
 #   relaxed in [[tool.ty.overrides]] below.
 #
-# Tier B is FULLY ENABLED (plan 23 P12 took invalid-return-type; P12b took the other
+# Tier B is FULLY ENABLED (plan 23 P12 took invalid-explicit-return; P12b took the other
 #   four). There is no Tier-B block below any more -- that is the point.
 # Tier C: 1036 diagnostics, dominated by param-descriptor dynamism and by test/
-#   (invalid-argument-type 501, unresolved-attribute 286, invalid-assignment 115,
+#   (invalid-argument-type 501, missing-attribute 286, invalid-assignment 115,
 #   invalid-type-form 76, not-subscriptable 58; test/ 632, bencher/ 400, scripts/ 4).
 #   Enabled per-file via the strict override block below as modules are reworked.
 
@@ -320,7 +320,7 @@ exclude = ["**/*.ipynb"]
 [tool.ty.rules]
 
 # --- Tier B: all five now enabled; do NOT re-add any of them here -------------------
-# invalid-return-type (plan 23 P12) is what makes `to_dataset`'s `assert_never` a
+# invalid-explicit-return (plan 23 P12) is what makes `to_dataset`'s `assert_never` a
 # compile-time proof rather than a runtime assertion (plan 23 section 2.4).
 #
 # not-iterable / no-matching-overload / unsupported-operator followed in P12b. Those
@@ -348,10 +348,14 @@ possibly-missing-attribute = "error"
 # instances, which no static checker models. bench_cfg.py alone accounts for 63.
 invalid-assignment = "ignore"
 invalid-argument-type = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 # pn.panel is a function used in annotation position, not a type.
 invalid-type-form = "ignore"
 not-subscriptable = "ignore"
+# Added by ty 0.0.112: attribute access on an `X | None` (or other union) without
+# narrowing first. 265 diagnostics on arrival, mostly `Optional` fields read after the
+# code path that sets them. Ignored as debt until a plan narrows them.
+missing-union-attribute = "ignore"
 
 # --- Permanently ignored: not debt, do not "fix" ------------------------------------
 # The repo carries 8 `# type: ignore` comments for OTHER type checkers (mypy/pyright).
@@ -371,7 +375,7 @@ include = [
     "test/test_docs_scrollbars.py",
 ]
 [tool.ty.overrides.rules]
-unresolved-import = "ignore"
+import-not-found = "ignore"
 
 # STRICT RATCHET. Files here are held to Tier C as well. Only ever append.
 # Every plan 23 phase adds the modules it reworks as part of its Definition of Done;
@@ -402,6 +406,6 @@ include = [
 [tool.ty.overrides.rules]
 invalid-assignment = "error"
 invalid-argument-type = "error"
-unresolved-attribute = "error"
+missing-attribute = "error"
 invalid-type-form = "error"
 not-subscriptable = "error"

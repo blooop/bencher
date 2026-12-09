@@ -80,7 +80,7 @@ class ReduceType(Enum):
 # ReduceType with AUTO excluded: the return type of _resolve_auto, so that the match in
 # to_dataset is exhaustive over four members rather than relying on a catch-all.
 #
-# P1's caveat here is now DISCHARGED: plan 23 P12 enabled `invalid-return-type`, which is
+# P1's caveat here is now DISCHARGED: plan 23 P12 enabled `invalid-explicit-return`, which is
 # the rule that checks _resolve_auto really returns a member of this Literal. The proof is
 # therefore complete at check time in both directions -- verified by seeding
 # `return ReduceType.AUTO` on the `None` path, which ty rejects with

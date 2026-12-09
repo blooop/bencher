@@ -490,7 +490,7 @@ def project(merged: xr.Dataset, current_cols: dict[str, Any], columns_meta: dict
     # `merged[keep]` with a list key returns a Dataset at runtime; xarray's stub
     # types __getitem__ as `Dataset | DataArray` for the str case, which ty cannot
     # narrow by key type. Stub imprecision, not a defect here (plan 23 P12).
-    return served  # ty: ignore[invalid-return-type]
+    return served  # ty: ignore[invalid-explicit-return]
 
 
 def apply_policy(events: list[HistoryEvent], policy: OnHistoryReset | str) -> None:

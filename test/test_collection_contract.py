@@ -78,9 +78,9 @@ class ReturnsNothing(bn.ParametrizedSweep):
     # The override really is invalid -- that is the bug under test -- and the
     # annotation says so honestly rather than hiding it behind a bare `def`. Worth
     # noting what this proves: for a worker whose return type is *annotated*, P1's
-    # Tier-A `invalid-method-override` already catches this statically. The runtime
+    # Tier-A `incompatible-method-override` already catches this statically. The runtime
     # check exists for the untyped case, which is the common one.
-    def __call__(self, **kwargs) -> None:  # ty: ignore[invalid-method-override]
+    def __call__(self, **kwargs) -> None:  # ty: ignore[incompatible-method-override]
         self.update_params_from_kwargs(**kwargs)
         self.y = float(self.x)
         # Deliberately no `return self.get_results_values_as_dict()`.
