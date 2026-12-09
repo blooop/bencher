@@ -23,9 +23,13 @@ jobs:
           cache: true
           frozen: true
           environments: ${{ matrix.environment }}
+      # py311 and py313 test the committed pixi.lock. py314 first runs `pixi update`,
+      # so it tests the newest release inside each cap in pyproject.toml: users install
+      # from PyPI, not from the lock, and a cap raise with no lock change is tested here.
       - name: CI
         run: |
-          pixi update; pixi run -e ${{ matrix.environment }} ci 
+          if [ "${{ matrix.environment }}" = py314 ]; then pixi update; fi
+          pixi run -e ${{ matrix.environment }} ci
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
         with:
@@ -52,7 +56,6 @@ jobs:
           environments: ${{ matrix.environment }}
       - name: Rerun tests on an older supported rerun
         run: |
-          pixi update
           pixi run -e ${{ matrix.environment }} test-rerun
       - name: Svg tests without seaborn
         run: |
@@ -74,7 +77,6 @@ jobs:
           environments: py313
       - name: Forced collect/render split
         run: |
-          pixi update
           pixi run -e py313 generate-examples
           pixi run -e py313 test-split
 
@@ -94,5 +96,4 @@ jobs:
           environments: py313
       - name: Light install from the built wheel
         run: |
-          pixi update
           pixi run -e py313 test-wheel
