@@ -499,3 +499,16 @@ def test_sweep_with_info_logging_off_skips_precision(monkeypatch, caplog):
     monkeypatch.setattr(report_export, "_metric_precision", fail)
     with caplog.at_level(logging.WARNING, logger="bencher.bencher"):
         _collect_noisy(repeats=3)
+
+
+def test_precision_half_width_is_exact():
+    """s = 1, n = 3, k = 3 cells: t(1 - 0.05/6, 2) * sqrt(2/3), t from scipy.stats.t.ppf.
+
+    Pins the two-sided level, the Bonferroni count and the degrees of freedom: each one
+    off moves the half-width by more than 10%, which the 20% tolerance of the sweep test
+    lets through.
+    """
+    precision = _metric_precision(_cells([[9.0, 10.0, 11.0]] * 3))
+    assert precision["median_ci_half_width"] == pytest.approx(6.245222263494576, rel=1e-9)
+    assert precision["worst_cell"]["ci_half_width"] == pytest.approx(6.245222263494576, rel=1e-9)
+    assert precision["median_ci_half_width_percent"] == pytest.approx(62.45222263494576, rel=1e-9)
