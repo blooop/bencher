@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from bencher.execution import Execution
+from bencher.scorecard.model import build_cell
 from bencher.scorecard import (
     ReportLayout,
     ScorecardConfig,
@@ -148,3 +149,49 @@ def test_keeps_every_result_of_the_selected_configuration(tmp_path):
         "summaries/1.json",
     }
     assert {record["execution"]["uuid"] for record in records} == {new.uuid}
+
+
+def test_regressed_cell_under_clean_pool_shows_as_that_cell(tmp_path):
+    pooled = {
+        "variable": "cost",
+        "method": "percentage",
+        "regressed": False,
+        "change_percent": 1.6,
+        "baseline_value": 11.242,
+        "current_value": 11.42,
+        "threshold": 5.0,
+        "direction": "minimize",
+    }
+    cell = dict(
+        pooled,
+        regressed=True,
+        change_percent=28.46,
+        baseline_value=12.087,
+        current_value=15.527,
+        cell={"obj": "mug", "speed": 2.0},
+    )
+    tag_dir = tmp_path / "reports" / "tag"
+    tag_dir.mkdir(parents=True)
+    (tag_dir / "bench.summary.json").write_text(
+        json.dumps(
+            {
+                "bench_name": "bench",
+                "metrics": [
+                    {
+                        "variable": "cost",
+                        "direction": "minimize",
+                        "units": "s",
+                        "series": [{"time_event": "t", "mean": 11.42, "std": 0, "n": 1}],
+                    }
+                ],
+                "regressions": {"results": [pooled, cell]},
+            }
+        )
+    )
+    config = ScorecardConfig(layout=ReportLayout(root="reports"))
+    (record,) = discover_summaries(tmp_path, config)
+    shown = build_cell(record, "cost", config)
+    assert shown["verdict"] == "regressed"
+    assert shown["change_str"] == "+28.5% @ obj=mug, speed=2.0"
+    assert shown["tooltip"].startswith("cost @ obj=mug, speed=2.0 · ")
+    assert "baseline 12.09 s" in shown["tooltip"]

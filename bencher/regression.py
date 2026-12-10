@@ -355,11 +355,16 @@ def method_cells(r: RegressionResult) -> MethodCells:
     )
 
 
+def cell_label(cell: dict) -> str:
+    """An input cell as text: ``object=mug, speed=1.0``."""
+    return ", ".join(f"{k}={v}" for k, v in cell.items())
+
+
 def _result_label(r: RegressionResult) -> str:
     """The variable, and its cell when it has one: ``cost @ object=mug, speed=1.0``."""
     if r.cell is None:
         return r.variable
-    return f"{r.variable} @ " + ", ".join(f"{k}={v}" for k, v in r.cell.items())
+    return f"{r.variable} @ {cell_label(r.cell)}"
 
 
 def _format_summary_line(r: RegressionResult) -> str:
