@@ -1330,26 +1330,37 @@ def _worst_cell_line(metric: dict) -> str | None:
     The CI is the one behind the cell's verdict (see
     :func:`~bencher.change_stats.cell_changes`), in percent of the baseline mean.
     """
-    judged = [
-        c
-        for c in metric.get("cells", [])
-        if c["ci_low"] is not None and c["change_percent"] is not None
-    ]
+    judged = [c for c in metric.get("cells", []) if c["ci_low"] is not None]
     if not judged:
         if not_judged := metric.get("cells_not_judged", 0):
             return f"cells: {not_judged} not judged (too few samples for a CI)"
         return None
     sign = {"minimize": 1.0, "maximize": -1.0}.get(metric["direction"])
 
-    def badness(c: dict) -> float:
-        return c["change_percent"] * sign if sign is not None else abs(c["change_percent"])
+    def badness(c: dict) -> tuple[bool, bool, float]:
+        # A regressed cell outranks a bigger move the noise leaves unjudged; a cell
+        # with a zero baseline has no percent change, so it ranks only by its verdict.
+        pct = c["change_percent"]
+        move = 0.0 if pct is None else (pct * sign if sign is not None else abs(pct))
+        return c["verdict"] == REGRESSED, pct is not None, move
 
     worst = max(judged, key=badness)
-    scale = 100.0 / abs(worst["baseline_mean"])
+    if worst["change_percent"] is None:
+        change = (
+            f"{worst['mean_diff']:+.4g} from a baseline of 0, "
+            f"{worst['ci_level'] * 100:.4g}% CI [{_num(worst['ci_low'])}, "
+            f"{_num(worst['ci_high'])}]"
+        )
+    else:
+        scale = 100.0 / abs(worst["baseline_mean"])
+        change = (
+            f"{worst['change_percent']:+.1f}%, "
+            f"{worst['ci_level'] * 100:.4g}% CI [{worst['ci_low'] * scale:+.1f}%, "
+            f"{worst['ci_high'] * scale:+.1f}%]"
+        )
     return (
-        f"worst cell: {_where(worst['inputs'])} {worst['change_percent']:+.1f}%, "
-        f"{worst['ci_level'] * 100:.4g}% CI [{worst['ci_low'] * scale:+.1f}%, "
-        f"{worst['ci_high'] * scale:+.1f}%], n={worst['n_baseline']}/{worst['n_candidate']}"
+        f"worst cell: {_where(worst['inputs'])} {change}, "
+        f"n={worst['n_baseline']}/{worst['n_candidate']}"
         f" → {worst['verdict']} ({metric['cells_regressed']} of {metric['cells_total']}"
         " cells regressed)"
     )

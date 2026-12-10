@@ -496,3 +496,55 @@ def test_one_repeat_leaves_every_cell_not_judged():
     markdown = bn.evidence_markdown(base, cand, comparison=comparison)
     assert "20 cells not judged" in markdown.splitlines()[0]
     assert "cells: 20 not judged (too few samples for a CI)" in markdown
+
+
+class Table(bn.ParametrizedSweep):
+    """Each cell's samples come from ``VALUES[(side, obj)]``, one per repeat, in order."""
+
+    obj = bn.StringSweep(["a", "b", "c", "d"])
+    side = bn.IntSweep(default=0, bounds=(0, 1))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    VALUES: dict = {}
+    _next: dict = {}
+
+    def benchmark(self):
+        key = (self.side, self.obj)
+        i = Table._next.get(key, 0)
+        Table._next[key] = i + 1
+        self.cost = Table.VALUES.get(key, [10.0, 10.1, 9.9])[i]
+
+
+def _table_evidence(values: dict, tag: str) -> list[str]:
+    Table.VALUES, Table._next = values, {}
+    sides = []
+    for side in (0, 1):
+        bench = bn.Bench(f"table_{tag}_{side}", Table())
+        sides.append(
+            bench.collect(
+                input_vars=["obj"],
+                result_vars=["cost"],
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    return bn.evidence_markdown(*sides).splitlines()
+
+
+def test_the_worst_cell_line_names_a_regressed_cell_with_a_zero_baseline():
+    lines = _table_evidence({(0, "a"): [0.0, 0.0, 0.0], (1, "a"): [5.0, 5.1, 4.9]}, "zero")
+    assert "1 regressed (1 of 4 cells)" in lines[0]
+    worst = next(line for line in lines if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=a ")
+    assert "→ regressed (1 of 4 cells regressed)" in worst
+
+
+def test_the_worst_cell_line_prefers_a_regressed_cell_to_a_bigger_noisy_move():
+    # a: +80% but too noisy to judge; b: +15% and clear of the noise.
+    values = {(1, "a"): [10.0, 30.0, 14.0], (1, "b"): [11.5, 11.6, 11.4]}
+    lines = _table_evidence(values, "noisy")
+    assert "1 regressed (1 of 4 cells)" in lines[0]
+    worst = next(line for line in lines if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=b +15.0%")
+    assert "→ regressed (1 of 4 cells regressed)" in worst
