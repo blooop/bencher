@@ -38,7 +38,9 @@ TRANSITIVE_HEAVY = {"bokeh", "scipy", "tornado"}
 
 
 def _import_name(requirement: str) -> str:
-    name = re.split(r"[\[<>=!~ ;]", requirement, maxsplit=1)[0].lower()
+    name = re.split(r"[\[<>=!~ ;]", requirement, maxsplit=1)[0]
+    # PEP 503: pip treats runs of "-", "_" and "." as one "-", case ignored.
+    name = re.sub(r"[-_.]+", "-", name).lower()
     return IMPORT_NAME.get(name, name)
 
 
@@ -75,13 +77,23 @@ def test_the_docs_build_installs_the_full_extra() -> None:
     assert editable == ["- -e ../[full,rerun,seaborn]"], editable
 
 
-def test_docs_requirements_repeat_no_extra() -> None:
-    """A second pin in docs/requirements.txt drifts from the extra it repeats."""
+def _repeated_pins(lines: list[str]) -> set[str]:
+    """The names in *lines* that the full, rerun or seaborn extra already declares."""
     extras = PROJECT["optional-dependencies"]
     declared = {_import_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
+    return {_import_name(line) for line in lines if line.strip()} & declared
+
+
+def test_docs_requirements_repeat_no_extra() -> None:
+    """A second pin in docs/requirements.txt drifts from the extra it repeats."""
     lines = (ROOT / "docs" / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    pinned = {_import_name(line) for line in lines if line.strip()}
-    assert not pinned & declared
+    assert not _repeated_pins(lines)
+
+
+@pytest.mark.parametrize("spelling", ["rerun_sdk>=0.33,<0.45", "Rerun.SDK", "rerun-sdk"])
+def test_a_repeated_pin_is_caught_in_any_pip_spelling(spelling: str) -> None:
+    """pip reads ``rerun_sdk`` and ``Rerun.SDK`` as ``rerun-sdk`` (PEP 503), so the check must too."""
+    assert _repeated_pins([spelling]) == {"rerun-sdk"}
 
 
 def test_the_classifiers_name_every_supported_python() -> None:
@@ -91,6 +103,15 @@ def test_the_classifiers_name_every_supported_python() -> None:
     listed = {c for c in PROJECT["classifiers"] if re.fullmatch(r".* :: 3\.\d+", c)}
     assert listed == expected
     assert f"License :: OSI Approved :: {PROJECT['license']} License" in PROJECT["classifiers"]
+
+
+def test_the_classifiers_name_only_the_tested_operating_system() -> None:
+    """``bencher.complete_report`` imports ``fcntl``, so ``save_report`` fails on Windows.
+
+    CI runs on Linux only, so Linux is the one operating system the package claims.
+    """
+    listed = {c for c in PROJECT["classifiers"] if c.startswith("Operating System ::")}
+    assert listed == {"Operating System :: POSIX :: Linux"}
 
 
 # ---------------------------------------------------------------- the built wheel

@@ -10,7 +10,7 @@ license = "MIT"
 requires-python = ">=3.11,<3.15"
 classifiers = [
     "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
