@@ -65,7 +65,8 @@ class _Spy(BenchResultBase):
     """
 
     def __init__(self, over_time: bool = True) -> None:
-        self.bench_cfg = type("_Cfg", (), {"over_time": over_time})()
+        # No cap on the time points, so every time point reaches the renderer.
+        self.bench_cfg = type("_Cfg", (), {"over_time": over_time, "max_slider_points": None})()
         self.object_index = []
         self.seen: list[xr.Dataset] = []
 
