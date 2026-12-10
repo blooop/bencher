@@ -291,8 +291,10 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
     Mismatched non-over_time dimension layouts must never reach ``xr.concat``:
     an outer join across different dims broadcasts both, fabricating points at
     coordinate combinations that were never measured (with no NaNs to betray
-    it). The history key makes this unreachable in normal operation; this is
-    the defense in depth for hand-seeded or corrupted records.
+    it). For a grid the history key makes this unreachable in normal operation;
+    this is the defense in depth for hand-seeded or corrupted records. A points
+    dim is the exception: it may change size when the points list changes,
+    because each label is one point and the outer join leaves the other run empty.
     """
     if "over_time" in ds_old.dims and "over_time" in fresh.dims:
         try:
@@ -307,7 +309,7 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
     new_dims = {d: s for d, s in fresh.sizes.items() if d != "over_time"}
     # A points dim may change size: each label is one point, so the outer join
     # keeps the union of points and leaves a point a run did not measure empty.
-    points_dims = {dim for dim, _ in _points_dims(ds_old) & _points_dims(fresh)}
+    points_dims = shared_points_dims(ds_old, fresh)
     if set(old_dims) != set(new_dims) or any(
         old_dims[d] != new_dims[d] for d in old_dims if d not in points_dims
     ):
@@ -324,6 +326,11 @@ def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
     for name, coord in _dim_coords(ds).items():
         by_dim.setdefault(coord.dims[0], set()).add(name)
     return {(dim, frozenset(names)) for dim, names in by_dim.items()}
+
+
+def shared_points_dims(a: xr.Dataset, b: xr.Dataset) -> set[Hashable]:
+    """Points dims that *a* and *b* share, with the same input coords along each."""
+    return {dim for dim, _ in _points_dims(a) & _points_dims(b)}
 
 
 def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
