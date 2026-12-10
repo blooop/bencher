@@ -17,11 +17,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from bencher.change_stats import _CELL_ALPHA, MIN_SAMPLES, _mean_interval, _welch_interval
+from bencher.change_stats import (
+    _CELL_ALPHA,
+    MIN_SAMPLES,
+    REPEAT_NOISE_ONLY,
+    _cell_change_interval,
+    _mean_interval,
+)
 from bencher.history import BIRTH_ATTR
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
-from bencher.verdict import cell_label
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -104,6 +110,9 @@ class RegressionResult:
     # The input cell this result checks (input name -> value), or None for the
     # result on the mean over the whole grid.
     cell: dict | None = None
+    # True for a cell whose interval clears 0 on the bad side while its mean does not
+    # clear the margin: "changed, size not clear". It is not a regression.
+    size_unclear: bool = False
 
     def render_png(
         self,
@@ -159,6 +168,9 @@ class RegressionResult:
             out["young_baseline"] = True
         if self.cell is not None:
             out["cell"] = dict(self.cell)
+        if self.size_unclear:
+            out["size_unclear"] = True
+            out["verdict"] = CHANGED_SIZE_NOT_CLEAR
         return out
 
 
@@ -185,6 +197,11 @@ class RegressionReport:
     def regressed_variables(self) -> list[RegressionResult]:
         return [r for r in self.results if r.regressed]
 
+    @property
+    def size_unclear_cells(self) -> list[RegressionResult]:
+        """The cells that changed by a size the data cannot pin down (not regressions)."""
+        return [r for r in self.results if r.size_unclear]
+
     def summary(self) -> str:
         lines = []
         regressed = self.regressed_variables
@@ -198,6 +215,8 @@ class RegressionReport:
                 if r.young_baseline:
                     line += " [young baseline - notify only]"
                 lines.append(line)
+        if unclear := self.size_unclear_cells:
+            lines.append(_unclear_line(unclear))
         return "\n".join(lines)
 
     def to_markdown(self) -> str:
@@ -217,6 +236,9 @@ class RegressionReport:
                 lines.append(f"*{_YOUNG_MARKER} young baseline — notify only, does not block*")
         else:
             lines.append("**No regressions detected**\n")
+        if unclear := self.size_unclear_cells:
+            lines.append("")
+            lines.append(f"*{_unclear_line(unclear)}*")
 
         if passed:
             lines.append("")
@@ -358,7 +380,7 @@ def _result_label(r: RegressionResult) -> str:
     """The variable, and its cell when it has one: ``cost @ object=mug, speed=1.0``."""
     if r.cell is None:
         return r.variable
-    return f"{r.variable} @ {cell_label(r.cell)}"
+    return f"{r.variable} @ {_cell_label(r.cell)}"
 
 
 def _format_summary_line(r: RegressionResult) -> str:
@@ -370,6 +392,20 @@ def _format_summary_line(r: RegressionResult) -> str:
         f"(baseline={r.baseline_value:.4g}, current={r.current_value:.4g}, "
         f"method={r.method}, threshold={cells.threshold})"
     )
+
+
+def _unclear_line(unclear: list[RegressionResult]) -> str:
+    """One line that lists the cells whose change has a size the data cannot pin down."""
+    n = len(unclear)
+    cells = "; ".join(f"{_result_label(r)} ({_format_change(r.change_percent)})" for r in unclear)
+    return (
+        f"{n} cell{'' if n == 1 else 's'} {CHANGED_SIZE_NOT_CLEAR}: {cells}"
+        " (the interval clears 0 but not the margin; not a regression)"
+    )
+
+
+def _format_change(change_percent: float) -> str:
+    return f"{change_percent:+.1f}%" if math.isfinite(change_percent) else "n/a"
 
 
 def _format_markdown_row(r: RegressionResult) -> str:
@@ -1552,44 +1588,89 @@ def _run_check(
     raise ValueError(f"Unknown regression check method '{check_method}'")
 
 
-def _cell_move_is_clear(
+@dataclass(frozen=True)
+class _CellMove:
+    """How a cell's interval lies: on the bad side of its reference, and how far."""
+
+    bad_side: bool  # the whole interval lies on the bad side of 0 (or of the limit)
+    far_end: float  # the end of the interval farthest from the reference, as a size
+    note: str
+
+
+def _cell_move(
     check_method: str,
     current: np.ndarray,
-    historical: np.ndarray,
+    hist_runs: np.ndarray,
     threshold: float,
     direction: OptDir,
     alpha: float,
-) -> tuple[bool, str]:
-    """Whether a cell's move is clear of its own noise, and a note that says why.
+) -> _CellMove | None:
+    """The interval of a cell's move, or ``None`` when there is no estimate of its noise.
 
-    The interval is a two-sided ``1 - alpha`` Welch t interval of the change in the
-    cell mean (current samples against the history samples), or for ``absolute`` a
-    t interval of the cell mean against the limit. The move is clear when the whole
-    interval lies on the bad side of 0 (or of the limit). With no estimate of the
-    noise (one sample on each side) the cell is not judged: it never counts.
+    For a history check the interval is the two-sided ``1 - alpha`` interval of the
+    change in the cell mean (:func:`~bencher.change_stats._cell_change_interval`):
+    repeat noise, widened to the noise between runs when 3 or more earlier runs hold
+    the cell. For ``absolute`` it is the t interval of the current cell mean against
+    the limit. ``bad_side`` is True when the whole interval lies on the bad side.
     """
     if check_method == "absolute":
         interval = _mean_interval(current, alpha)
-        ref = threshold
+        if interval is None:
+            return None
+        _, low, high = interval
+        ref, noise = threshold, ""
     else:
-        interval = _welch_interval(historical, current, alpha)
+        change = _cell_change_interval(list(hist_runs), current, alpha)
+        if change is None:
+            return None
+        _, low, high, noise = change
         ref = 0.0
-    if interval is None:
-        return False, "not judged: too few samples"
-    _, low, high = interval
+    up, down = low > ref, high < ref
     if direction == OptDir.minimize:
-        clear = low > ref
+        bad_side, far = up, high - ref
     elif direction == OptDir.maximize:
-        clear = high < ref
+        bad_side, far = down, ref - low
     else:
-        clear = low > ref or high < ref
+        bad_side, far = up or down, (high - ref if up else ref - low)
     what = "cell mean" if check_method == "absolute" else "change"
-    return clear, f"{100.0 * (1.0 - alpha):.4g}% CI of the {what} [{low:.4g}, {high:.4g}]"
+    note = f"{100.0 * (1.0 - alpha):.4g}% CI of the {what} [{low:.4g}, {high:.4g}]"
+    if noise == REPEAT_NOISE_ONLY:
+        note += f", {REPEAT_NOISE_ONLY}"
+    elif noise:
+        note += f", from {noise}"
+    return _CellMove(bad_side=bad_side, far_end=far, note=note)
+
+
+def _margin_of(check_method: str, threshold: float, percent: float, baseline: float) -> float:
+    """The size a move must pass to count, in the metric's units (0 for a hard limit)."""
+    if check_method == "delta":
+        return threshold
+    if check_method == "percentage":
+        return threshold * abs(baseline) / 100.0
+    if check_method == "adaptive":
+        return percent * abs(baseline) / 100.0
+    return 0.0
 
 
 def _coord_value(value: Any) -> Any:
     """A coordinate value as a plain Python scalar, for the ``cell`` dict and its label."""
     return value.item() if hasattr(value, "item") else value
+
+
+def _cell_result(
+    result: RegressionResult,
+    move: _CellMove,
+    key: Any,
+    input_dims: list,
+    n_cells: int,
+    young: bool,
+) -> RegressionResult:
+    """*result* named for its cell, with the cell's interval in its details."""
+    key = key if isinstance(key, tuple) else (key,)
+    result.cell = {d: _coord_value(v) for d, v in zip(input_dims, key, strict=True)}
+    result.details = f"{result.details}; {move.note} over {n_cells} cells"
+    result.young_baseline = young
+    return result
 
 
 def _check_cells(
@@ -1609,10 +1690,17 @@ def _check_cells(
     side (or no history) there is no estimate of the noise, so the cell never counts.
 
     A cell counts when its check fires on the cell mean and the move is clear of the
-    cell's noise (:func:`_cell_move_is_clear`). Each cell's interval is at level
+    cell's noise (:func:`_cell_move`). Each cell's interval is at level
     ``1 - _CELL_ALPHA / m`` over the *m* cells that have a current sample
-    (Bonferroni), so a grid with no change raises a false alarm in at most about
-    ``_CELL_ALPHA`` of runs, however many cells it has.
+    (Bonferroni). The noise is the larger of the repeat noise and the noise between
+    runs once 3 or more earlier runs hold the cell, so a grid with no change raises a
+    false alarm in at most about ``_CELL_ALPHA`` of runs, however many cells it has,
+    even when each run moves by an offset. With fewer runs only the repeat noise is
+    known and the cell's text says "repeat noise only": an offset can then alarm.
+
+    A cell whose interval clears 0 on the bad side while no check fires on its mean
+    (the move may or may not pass the margin) is listed with ``size_unclear``:
+    "changed, size not clear". It is not a regression and never fails a run.
     """
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
     if not input_dims:  # one cell is the pooled result
@@ -1644,7 +1732,9 @@ def _check_cells(
                 time_means = np.nanmean(hist_runs, axis=1)
         else:
             time_means = None
-        unjudged_firing = False
+        moves: dict[str, _CellMove | None] = {}
+        regressed = unjudged_firing = False
+        unclear: tuple[RegressionResult, _CellMove] | None = None
         for check_method, threshold in checks.items():
             with_history = check_method not in _HISTORY_FREE_METHODS
             if with_history and time_means is None:
@@ -1662,33 +1752,63 @@ def _check_cells(
                 dual_band_percentage=dual_band_percentage,
                 allow_sparse_fallback=not is_override,
             )
-            if result is None or not result.regressed:
+            if result is None:
                 continue
-            clear, note = _cell_move_is_clear(
-                check_method, current, historical, threshold, direction, alpha
+            key_method = "absolute" if check_method == "absolute" else "history"
+            if key_method not in moves:
+                moves[key_method] = _cell_move(
+                    check_method, current, hist_runs, threshold, direction, alpha
+                )
+            move = moves[key_method]
+            if not result.regressed:
+                # The interval clears 0 but the mean does not clear the margin: a
+                # change whose size the data cannot pin down.
+                if (
+                    with_history
+                    and move is not None
+                    and move.bad_side
+                    and move.far_end
+                    > _margin_of(
+                        check_method, threshold, dual_band_percentage, float(historical.mean())
+                    )
+                    and unclear is None
+                ):
+                    unclear = (result, move)
+                continue
+            if move is None or not move.bad_side:
+                unjudged_firing |= move is None
+                continue
+            regressed = True
+            out.append(
+                _cell_result(result, move, index[i], input_dims, n_cells, with_history and young)
             )
-            if not clear:
-                unjudged_firing |= note.startswith("not judged")
-                continue
-            key = index[i] if isinstance(index[i], tuple) else (index[i],)
-            result.cell = {d: _coord_value(v) for d, v in zip(input_dims, key, strict=True)}
-            result.details = f"{result.details}; {note} over {n_cells} cells"
-            result.young_baseline = with_history and young
             _attach_plot_metadata(
-                result,
+                out[-1],
                 time_coord=time_coord,
                 current_samples=current,
                 time_means=time_means if with_history else None,
                 hist_samples_flat=None,
                 hist_x_flat=None,
             )
-            out.append(result)
+        if unclear is not None and not regressed:
+            result, move = unclear
+            result.size_unclear = True
+            out.append(_cell_result(result, move, index[i], input_dims, n_cells, young=False))
+            result.details = f"{CHANGED_SIZE_NOT_CLEAR}: {result.details}"
+            _attach_plot_metadata(
+                result,
+                time_coord=time_coord,
+                current_samples=current,
+                time_means=time_means,
+                hist_samples_flat=None,
+                hist_x_flat=None,
+            )
         not_judged += unjudged_firing
     return out, not_judged
 
 
 def _cell_can_be_judged(checks: dict, n_current: int, n_history: int) -> bool:
-    """Whether some check has an estimate of the cell's noise (see :func:`_cell_move_is_clear`)."""
+    """Whether some check has an estimate of the cell's noise (see :func:`_cell_move`)."""
     for check_method in checks:
         if check_method == "absolute":
             if n_current >= MIN_SAMPLES:
