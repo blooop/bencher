@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   samples measured outside bencher. Rows with equal inputs are repeats of one point.
   `bencher compare`, claims and the report accept it. It compares with a points sweep,
   not with a grid sweep.
+- **`OptimizeResult.result`** holds every sample that an `optimize` search ran, as a
+  points result that you can save, compare and report.
+- Warm start (`optimize(warm_start=True)`, the default) also seeds the study from
+  points results, such as an earlier `opt.result`.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
@@ -70,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The per-category table in `evidence.md` says that its 95% interval is for one row
   alone. The `--report` page says that it runs its own tests, so a verdict there can
   differ from `--json`.
+- Warm start logs a warning when a result that records the study targets gives no
+  trial, and when it skips samples outside the search space. The NaN warning says how
+  many samples it keeps out. `bench_results_to_optuna_trials` keeps its signature.
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
