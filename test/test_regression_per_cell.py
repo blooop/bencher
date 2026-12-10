@@ -140,6 +140,18 @@ def test_one_sample_now_uses_the_spread_of_the_history():
     assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
 
 
+def test_an_absolute_breach_on_a_cell_with_one_sample_is_counted_as_not_judged():
+    # The percentage check can be judged from the history spread, the absolute check
+    # cannot (one current sample). A cell over the limit must not vanish without a note.
+    ds = _grid(n_times=6, repeats=1, sigma=0.02, shift=0.30)
+    overrides = {"cost": {"absolute": 14.0, "percentage": 50.0}}
+    report = _detect(ds, regression_overrides=overrides)
+    pooled = [r for r in report.results if r.cell is None]
+    assert pooled
+    assert not [r for r in report.results if r.cell is not None]
+    assert all("1 cell(s) not judged: too few samples" in r.details for r in pooled)
+
+
 @pytest.mark.parametrize(
     ("method", "thresholds"),
     [

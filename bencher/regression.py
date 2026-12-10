@@ -1645,6 +1645,7 @@ def _check_cells(
                 time_means = np.nanmean(hist_runs, axis=1)
         else:
             time_means = None
+        unjudged_firing = False
         for check_method, threshold in checks.items():
             with_history = check_method not in _HISTORY_FREE_METHODS
             if with_history and time_means is None:
@@ -1666,6 +1667,7 @@ def _check_cells(
                 check_method, current, historical, threshold, direction, alpha
             )
             if not clear:
+                unjudged_firing |= note.startswith("not judged")
                 continue
             key = index[i] if isinstance(index[i], tuple) else (index[i],)
             result.cell = {d: _coord_value(v) for d, v in zip(input_dims, key, strict=True)}
@@ -1680,6 +1682,7 @@ def _check_cells(
                 hist_x_flat=None,
             )
             out.append(result)
+        not_judged += unjudged_firing
     return out, not_judged
 
 
