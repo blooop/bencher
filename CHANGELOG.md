@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
+  when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+- **Regression detection checks each cell of the input grid**, as well as the grid mean.
+  A large move in one cell barely moves the mean.
+- The word **"changed, size not clear"**: the interval of a cell clears 0 on the bad
+  side, but its mean does not clear the margin. The summary lists the cell, and
+  `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
+  not a regression and never fails a run.
+
+### Changed
+- `bencher --help` lists every command, `guide`, `ab` and `compare` included.
+- The API docs no longer list private names (names that start with `_`).
+- `RegressionReport.results` gets one more record for each cell that regressed or
+  changed by a size that is not clear, with `cell` set to its inputs.
+  `regressed_variables` includes the regressed cell records.
+- `regression_fail=True` fails the run when one cell regresses, even when the grid mean
+  does not.
+- The summary names a regressed cell: `cost @ obj=mug, speed=2: +14.72% change (...)`.
+- A cell counts only when its move clears the cell's noise, at a Bonferroni level over
+  the cells. The noise is the larger of the repeat noise and the noise between runs once
+  3 or more earlier runs hold the cell. With fewer runs, the cell's `details` say
+  "repeat noise only", and an offset between runs can then alarm. A cell with one
+  sample on each side is not judged; the grid-mean record's `details` give the count.
+- Every cell label has one format: `name=value`, numbers to 6 significant digits
+  (`speed=2`), strings with no quotes.
+- The scorecard keeps one record per variable: the first that regressed, so a regressed
+  cell shows under a clean grid mean.
+
+### Fixed
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added
