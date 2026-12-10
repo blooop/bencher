@@ -576,9 +576,8 @@ class PointsSweep(SweepSelector):
     inputs are extra coordinates along that dimension, so ``res.to_xarray()["a"]`` gives
     the value of ``a`` for each point. The worker receives the real inputs, and the
     sample cache is keyed on them, so two points sweeps share the points they have in
-    common. A grid shares entries with a points sweep only when the grid gives the worker
-    Python scalars (``bn.sweep("a", [0.1])``, an ``IntSweep``, ``StringSweep`` or
-    ``BoolSweep``). A ``FloatSweep`` grid from bounds gives numpy floats, which key apart.
+    common. A grid shares entries with a points sweep too: the key hashes a numpy scalar
+    (such as the ``np.float64`` of a ``FloatSweep`` grid) as its Python twin.
 
     Rules: every point has the same keys; a duplicate point raises (use ``repeats``);
     values are scalars (numpy scalars are converted). A points sweep is never thinned
