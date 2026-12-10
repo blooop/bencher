@@ -21,6 +21,7 @@ import pytest
 import xarray as xr
 
 from bencher.results.bench_result_base import BenchResultBase
+from bencher.results.composable_container.composable_container_base import PaneLayout
 from bencher.results.holoview_results.holoview_result import HoloviewResult
 from bencher.variables.results import ResultImage, ResultRerun, ResultString
 
@@ -118,6 +119,22 @@ def test_grid_layout_is_capped(tmp_path, n, count):
     shown = [p.object for p in row.select(pn.pane.Markdown) if p.object.startswith("rec")]
     assert shown == [f"rec{i}" for i in HoloviewResult.subsample_indices(n, CAP)]
     assert shown[-1] == f"rec{n - 1}"
+
+
+@pytest.mark.parametrize(("n", "count"), [(N_TIME, CAP), (5, 5)])
+def test_grid_tabs_layout_is_capped(tmp_path, n, count):
+    rv = ResultRerun(container=_label)
+    rv.name = "v"
+    ds = _file_ds(tmp_path, n, ".txt", lambda p, i: p.write_text(f"rec{i}", encoding="utf-8"))
+    tabs = _Stub(CAP)._pane_over_time_grid(ds, rv, PaneLayout.tabs)
+
+    assert isinstance(tabs, pn.Tabs)
+    assert list(tabs._names) == _expected_labels(n, CAP)
+    shown = [p.object for p in tabs.objects]
+    assert shown == [f"rec{i}" for i in HoloviewResult.subsample_indices(n, CAP)]
+    # The tabs open on the newest time point.
+    assert tabs.active == count - 1
+    assert shown[tabs.active] == f"rec{n - 1}"
 
 
 @pytest.mark.parametrize(("n", "count"), [(N_TIME, CAP), (5, 5)])
