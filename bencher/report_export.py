@@ -103,14 +103,15 @@ def _metric_entry(bench_res: BenchResult, rv: param.Parameter) -> dict:
 
 
 def _metric_precision(da: xr.DataArray) -> dict | None:
-    """What one run's design can tell from noise in each cell of the input grid.
+    """What one run's design can tell from repeat noise in each cell of the input grid.
 
     A cell is one point of the grid; its samples lie along ``repeat``. For each cell
     with ``n >= 2`` finite samples the half-width is that of the two-sided Welch t
     interval of the change in the cell mean against a rerun with the same ``n`` and
-    spread: ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``, with the conservative
-    degrees of freedom ``min(na, nb) - 1`` and a Bonferroni level over the ``k``
-    cells that hold a sample (a 5% false-alarm rate for the whole grid). A cell with
+    spread: ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``. It counts only the
+    noise between repeats in this run: an offset between runs (warm-up, machine
+    load) is not in it. It uses the conservative degrees of freedom
+    ``min(na, nb) - 1`` and a Bonferroni level over the ``k`` cells that hold a sample (a 5% false-alarm rate for the whole grid). A cell with
     fewer than 2 samples has no estimate of its noise: it is not judged and has no
     half-width. Returns ``None`` when *da* has no ``repeat`` dimension.
     """
@@ -190,10 +191,11 @@ def _precision_line(variable: str, precision: dict, units: str | None = None) ->
         worst_text = f"±{worst['ci_half_width']:.3g}{unit}"
     where = ", ".join(f"{k}={v}" for k, v in worst["inputs"].items())
     line = (
-        f"{lead}; a change under about {typical} in one cell cannot be told from noise "
+        f"{lead}; a change under about {typical} in one cell cannot be told from repeat noise "
         f"(worst cell {worst_text}"
         + (f" at {where}" if where else "")
-        + f"; 95% Welch t interval, Bonferroni over {precision['cells']} cells)"
+        + f"; 95% Welch t interval, Bonferroni over {precision['cells']} cells; "
+        "repeat noise only, an offset between runs adds to this)"
     )
     if skipped := precision["cells_not_judged"]:
         line += (

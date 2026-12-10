@@ -406,7 +406,10 @@ def test_sweep_prints_what_its_design_can_detect(caplog):
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("y: ")]
     assert len(lines) == 1, caplog.text
     assert "30 samples per cell" in lines[0]
-    assert "cannot be told from noise" in lines[0]
+    # The half-width covers the noise between repeats in this run, not an offset
+    # between runs, so the line must not claim more.
+    assert "cannot be told from repeat noise" in lines[0]
+    assert "repeat noise only, an offset between runs adds to this" in lines[0]
     assert re.search(r"±\d+(\.\d+)? ?%", lines[0]), lines[0]
 
 
