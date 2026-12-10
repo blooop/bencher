@@ -1188,7 +1188,12 @@ def change_line(metric: dict, units: str | None) -> str | None:
         f" ({_CI_METHODS.get(change['method'], change['method'])}, {counts}) → {verdict}"
     )
     threshold = metric["verdict"]
-    if not _verdicts_agree(threshold, verdict) and (threshold in _MOVED or verdict in _MOVED):
+    from_cells = metric.get("cells_regressed") or metric.get("cells_improved")
+    if (
+        not from_cells
+        and not _verdicts_agree(threshold, verdict)
+        and (threshold in _MOVED or verdict in _MOVED)
+    ):
         line += f"; the threshold verdict says {threshold}"
     return line
 
@@ -1229,6 +1234,8 @@ def caption(metric: dict, units: str | None, comparison: dict, samples: tuple[in
     lines = [" · ".join(parts)]
     if (change := change_line(metric, units)) is not None:
         lines.append(change)
+    if (worst := _worst_cell_line(metric)) is not None:
+        lines.append(worst)
     provenance = (
         f"<sub>baseline {_revision(comparison['baseline'])}, {samples[0]} samples · "
         f"candidate {_revision(comparison['candidate'])}, {samples[1]} samples</sub>"
@@ -1293,11 +1300,58 @@ PNG_URL_BASE_DEPRECATED = (
 
 
 def _summary(comparison: dict) -> str:
+    """The verdict line: metric counts, the regressed cells, and the margin."""
     counts = comparison["summary"]
+    metrics = comparison["metrics"]
+    regressed = f"{counts['regressed']} regressed"
+    if total := sum(m.get("cells_total", 0) for m in metrics):
+        cells = sum(m.get("cells_regressed", 0) for m in metrics)
+        regressed += f" ({cells} of {total} cells)"
+    margins = sorted(
+        {
+            m["change"]["equivalence_percent"]
+            for m in metrics
+            if m.get("change", {}).get("equivalence_percent") is not None
+        }
+    )
+    margin = f", margin {'/'.join(f'±{_num(v)}%' for v in margins)}" if margins else ""
+    not_judged = sum(m.get("cells_not_judged", 0) for m in metrics)
+    not_judged_text = f", {not_judged} cells not judged" if not_judged else ""
     return (
-        f"**bencher A/B:** {counts['improved']} improved, {counts['regressed']} regressed, "
-        f"{counts['unchanged']} unchanged — baseline {_revision(comparison['baseline'])} → "
-        f"candidate {_revision(comparison['candidate'])}"
+        f"**bencher A/B:** {counts['improved']} improved, {regressed}, "
+        f"{counts['unchanged']} unchanged{margin}{not_judged_text} — baseline "
+        f"{_revision(comparison['baseline'])} → candidate {_revision(comparison['candidate'])}"
+    )
+
+
+def _worst_cell_line(metric: dict) -> str | None:
+    """The cell that moved most in the bad direction, with its CI, n and verdict.
+
+    The CI is the one behind the cell's verdict (see
+    :func:`~bencher.change_stats.cell_changes`), in percent of the baseline mean.
+    """
+    judged = [
+        c
+        for c in metric.get("cells", [])
+        if c["ci_low"] is not None and c["change_percent"] is not None
+    ]
+    if not judged:
+        if not_judged := metric.get("cells_not_judged", 0):
+            return f"cells: {not_judged} not judged (too few samples for a CI)"
+        return None
+    sign = {"minimize": 1.0, "maximize": -1.0}.get(metric["direction"])
+
+    def badness(c: dict) -> float:
+        return c["change_percent"] * sign if sign is not None else abs(c["change_percent"])
+
+    worst = max(judged, key=badness)
+    scale = 100.0 / abs(worst["baseline_mean"])
+    return (
+        f"worst cell: {_where(worst['inputs'])} {worst['change_percent']:+.1f}%, "
+        f"{worst['ci_level'] * 100:.4g}% CI [{worst['ci_low'] * scale:+.1f}%, "
+        f"{worst['ci_high'] * scale:+.1f}%], n={worst['n_baseline']}/{worst['n_candidate']}"
+        f" → {worst['verdict']} ({metric['cells_regressed']} of {metric['cells_total']}"
+        " cells regressed)"
     )
 
 
