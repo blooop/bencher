@@ -131,7 +131,7 @@ def sweep_var_to_optuna_dist(var: param.Parameter) -> optuna.distributions.BaseD
     if isinstance(var, TimeEvent):
         return optuna.distributions.CategoricalDistribution(var.values())
     if isinstance(var, PointsSweep):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004 - same error as the other unsupported input types
             f"A result of the points sweep '{var.name}' cannot become an Optuna study: "
             "a list of chosen points is not a search space"
         )
