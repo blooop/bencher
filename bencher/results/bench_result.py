@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING, Any
 
 from bencher.optional_deps import pn
@@ -325,11 +326,23 @@ class BenchResult(
         """
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
+            # Hold each RenderFailedWarning until every callback has run. A filter
+            # that turns the warning into an error (``-W error``) would otherwise
+            # raise inside report_render_failure, before it builds the failure pane,
+            # and stop the callbacks after the failed one.
+            held: list[warnings.WarningMessage] = []
             for cb in self.bench_cfg.plot_callbacks:
                 try:
                     col.append(cb(self))
                 except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                    col.append(report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc))
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        col.append(
+                            report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc)
+                        )
+                    held.extend(caught)
+            for w in held:
+                warnings.warn(w.message, stacklevel=2)
             return col
         return None
 

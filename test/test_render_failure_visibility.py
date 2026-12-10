@@ -9,11 +9,14 @@ already know which plot should have been there.
 """
 
 import unittest
+import unittest.mock
 import warnings
 
 import panel as pn
+import pytest
 
 import bencher as bn
+import bencher.results.bench_result as bench_result_module
 from bencher.results.render_failure import RenderFailedWarning, report_render_failure
 
 
@@ -221,7 +224,7 @@ class _CountingSweep(bn.ParametrizedSweep):
     """Counts its samples, so a test can see that the sweep ran to the end."""
 
     calls = 0
-    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=3)
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
     y = bn.ResultFloat()
 
     def benchmark(self):
@@ -251,7 +254,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
                 "cb",
                 input_vars=["x"],
                 result_vars=["y"],
-                run_cfg=bn.BenchRunCfg(cache_samples=False),
+                run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=3),
             )
             plotted = res.plot()
         assert _CountingSweep.calls == 3
@@ -267,6 +270,39 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         report_texts = "\n".join(_pane_texts(bench.report.pane))
         assert "failed to render" in report_texts
         assert "GOOD_PLOT_CALLBACK" in report_texts
+
+    def test_warning_as_error_still_runs_every_callback(self):
+        # Under `-W error` the warning must still raise, but only after every
+        # callback has run and every failure pane has been built.
+        later_calls = []
+
+        def _later_plot_callback(_res):
+            later_calls.append(1)
+            return pn.pane.Markdown("LATER_PLOT_CALLBACK")
+
+        bench = bn.Bench("plot_callback_failure_strict", _CountingSweep())
+        res = bench.plot_sweep(
+            "cb_strict",
+            input_vars=["x"],
+            result_vars=["y"],
+            run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+        )
+        res.bench_cfg.plot_callbacks = [_raising_plot_callback, _later_plot_callback]
+        built_panes = []
+
+        def _spy_report(what, exc):
+            pane = report_render_failure(what, exc)
+            built_panes.append(pane.name)
+            return pane
+
+        with (
+            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="bad plot callback"),
+        ):
+            res.plot()
+        assert later_calls == [1], "a callback after the failed one must still run"
+        assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
 
 
 if __name__ == "__main__":
