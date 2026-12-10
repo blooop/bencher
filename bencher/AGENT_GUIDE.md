@@ -39,7 +39,11 @@ For other shapes:
 - Search for the best inputs (adaptive search): `bench.optimize(n_trials=50, repeats=3)`
   runs an Optuna study with no grid and returns an `OptimizeResult` (`best_params`,
   `best_value`). It needs `pip install "holobench[full]"` and a result variable with
-  `direction=bn.OptDir.minimize` or `maximize`.
+  `direction=bn.OptDir.minimize` or `maximize`. `opt.result` is a normal bencher result
+  that you can save, compare and report; `opt.result.to_pandas()` and
+  `opt.result.to_xarray()` give every sample the search ran. Re-measure the best few
+  candidates with `bn.PointsSweep` before you report a best value: the best of many noisy
+  trials is optimistic.
 - You chose the points yourself (a refine step, a re-measure of candidates, points from
   another optimiser): `bn.PointsSweep` runs a list of points instead of a grid.
 
