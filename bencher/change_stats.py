@@ -193,6 +193,47 @@ def _welch_interval(
     return diff, diff - half, diff + half
 
 
+# History runs that hold a cell before the noise between runs can be estimated.
+MIN_RUNS_FOR_RUN_NOISE = 3
+# The noise behind a cell's interval, as its text says it.
+REPEAT_NOISE_ONLY = "repeat noise only"
+RUN_NOISE = "the larger of repeat noise and run-to-run noise"
+
+
+def _cell_change_interval(
+    history_runs: list[np.ndarray], current: np.ndarray, alpha: float
+) -> tuple[float, float, float, str] | None:
+    """The change of one cell's mean with its two-sided ``1 - alpha`` interval.
+
+    *history_runs* holds the cell's samples in each earlier run; a run that did not
+    measure the cell is left out. The interval is the Welch interval of the current
+    samples against all history samples (:func:`_welch_interval`: the repeat noise).
+    With :data:`MIN_RUNS_FOR_RUN_NOISE` or more runs that hold the cell, it is widened
+    to the t interval of the current run mean against the mean of the run means,
+    ``t(1 - alpha/2, k - 1) * s_runs * sqrt(1 + 1/k)``, when that is wider: an offset
+    between runs (warm-up, machine load) then counts as noise. Returns
+    ``(change, low, high, noise)``, with *noise* :data:`REPEAT_NOISE_ONLY` or
+    :data:`RUN_NOISE`, or ``None`` when there is no estimate of the noise.
+    """
+    runs = [r for r in (_finite(r) for r in history_runs) if len(r)]
+    before = np.concatenate(runs) if runs else np.array([])
+    interval = _welch_interval(before, current, alpha)
+    if interval is None:
+        return None
+    diff, low, high = interval
+    if len(runs) < MIN_RUNS_FOR_RUN_NOISE:
+        return diff, low, high, REPEAT_NOISE_ONLY
+    run_means = np.array([float(r.mean()) for r in runs])
+    k = len(run_means)
+    between = (
+        _t_quantile(1.0 - alpha / 2.0, k - 1)
+        * float(run_means.std(ddof=1))
+        * math.sqrt(1.0 + 1.0 / k)
+    )
+    half = max(high - diff, between)
+    return diff, diff - half, diff + half, RUN_NOISE
+
+
 def _mean_interval(values: np.ndarray, alpha: float) -> tuple[float, float, float] | None:
     """``mean(values)`` with its two-sided ``1 - alpha`` t interval, or ``None`` below 2."""
     values = _finite(values)
