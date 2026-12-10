@@ -31,6 +31,11 @@ def _result_var(rv: str | param.Parameter) -> param.Parameter:
         raise ValueError(
             "A result variable made outside a class has no name: set rv.name to its column"
         )
+    if not isinstance(rv, ResultFloat):
+        raise TypeError(
+            f"Result var '{rv.name}' is a {type(rv).__name__}; a table column holds one "
+            "number per sample, so use ResultFloat or ResultBool"
+        )
     return rv
 
 

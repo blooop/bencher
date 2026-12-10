@@ -183,3 +183,20 @@ def test_a_column_name_that_clashes_raises_and_names_it(input_vars, result_vars,
     df["time"] = [1.0, 2.0]
     with pytest.raises(ValueError, match=match):
         bn.BenchResult.from_dataframe(df, input_vars=input_vars, result_vars=result_vars)
+
+
+@pytest.mark.parametrize(
+    "make", [bn.ResultString, bn.ResultImage, lambda: bn.ResultVec(3), bn.FloatSweep]
+)
+def test_a_result_var_that_is_not_a_scalar_number_raises(make):
+    rv = make()
+    rv.name = "time"  # was: object array of floats, or a KeyError deep in the builder
+    with pytest.raises(TypeError, match="time"):
+        _import(_table(n=2), result_vars=[rv])
+
+
+def test_a_result_bool_is_accepted():
+    rv = bn.ResultBool()
+    rv.name = "time"
+    df = pd.DataFrame({"inflation": [0.1, 0.2], "speed": [1, 1], "time": [1.0, 0.0]})
+    assert _import(df, result_vars=[rv]).to_xarray()["time"].dtype == np.float64
