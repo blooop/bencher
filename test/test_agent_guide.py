@@ -1,10 +1,12 @@
 """The agent guide: `bencher guide` prints it, `bencher --help` points at it."""
 
+import importlib.util
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -45,3 +47,24 @@ def test_every_bn_name_in_guide_exists():
     names = set(re.findall(r"\bbn\.(\w+)", agent_guide()))
     assert names, "the guide names no bn.* API"
     assert [n for n in sorted(names) if not hasattr(bn, n)] == []
+
+
+def _load_docs_conf():
+    path = Path(__file__).parent.parent / "docs" / "conf.py"
+    spec = importlib.util.spec_from_file_location("bencher_docs_conf", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("exception", "fmt", "written"),
+    [(None, "html", True), (RuntimeError(), "html", False), (None, "latex", False)],
+)
+def test_docs_hook_writes_llms_txt_only_on_html_success(tmp_path, exception, fmt, written):
+    app = SimpleNamespace(builder=SimpleNamespace(format=fmt), outdir=tmp_path)
+    _load_docs_conf()._write_llms_txt(app, exception)
+    out = tmp_path / "llms.txt"
+    assert out.exists() == written
+    if written:
+        assert out.read_bytes() == GUIDE.read_bytes()
