@@ -1891,7 +1891,6 @@ def detect_regressions(
             young=history_points < min_history,
         )
         if not_judged:
-            # Too few samples to tell a move from noise: say so, never guess.
             for r in report.results:
                 if r.variable == var_name and r.cell is None:
                     r.details = f"{r.details}; {not_judged} cell(s) not judged: too few samples"
