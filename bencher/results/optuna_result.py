@@ -260,12 +260,18 @@ class OptunaResult(BenchResultBase):
             trial_vars = opt_vars
 
         rows_before = len(df)
+        has_nan = df.isna().any(axis=1)
+        nan_columns = [str(c) for c in df.columns if df.loc[has_nan, c].isna().any()]
         df = df.dropna()
         rows_after = len(df)
-        if rows_after == 0 and rows_before > 0:
+        if rows_after < rows_before:
+            # A NaN in any column, a result the study does not search included,
+            # keeps the sample out. Say how many, so a short warm start is explained.
             logger.warning(
-                "All %d rows dropped due to NaN values — optuna study will have no trials",
+                "%d of %d samples give no Optuna trial: they hold NaN in %s",
+                rows_before - rows_after,
                 rows_before,
+                nan_columns,
             )
 
         distributions = {}

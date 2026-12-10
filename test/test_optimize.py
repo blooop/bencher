@@ -1164,6 +1164,30 @@ class TestOptimizeResultSamples:
         assert "outside" in caplog.text
         assert "2 of 2" in caplog.text
 
+    def test_warm_start_says_how_many_samples_a_nan_kept_out(self, caplog):
+        """A NaN in a result the study does not search still drops that sample: say so."""
+        bench = bn.Bench("opt_points_warm_nan", Sphere(), run_cfg=_no_cache_run_cfg())
+        loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+        loss.name = "loss"
+        other = bn.ResultFloat("ul", bn.OptDir.none)
+        other.name = "other"
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0],
+                "y": [0.0, 0.0, 0.0],
+                "loss": [1.0, 4.0, 9.0],
+                "other": [1.0, float("nan"), 3.0],
+            }
+        )
+        bench.results.append(bn.BenchResult.from_dataframe(df, ["x", "y"], [loss, other]))
+        with caplog.at_level(logging.WARNING, logger="bencher"):
+            opt = bench.optimize(input_vars=["x", "y"], n_trials=1, plot=False)
+        assert opt.n_warm_start_trials == 2
+        nan_lines = [r.getMessage() for r in caplog.records if "NaN" in r.getMessage()]
+        assert len(nan_lines) == 1
+        assert "1 of 3" in nan_lines[0]
+        assert "other" in nan_lines[0]
+
     def test_warm_start_from_a_one_point_result(self):
         """One point squeezes the point dim away; its inputs must still reach the trial."""
         bench = bn.Bench("opt_points_warm_one", Sphere(), run_cfg=_no_cache_run_cfg())
