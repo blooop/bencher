@@ -8,7 +8,14 @@ from bencher.optional_deps import full_install_required, optuna, pn
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only needed by param_importance(), so import it lazily there.
 from bencher.results.render_failure import report_render_failure
-from bencher.variables.inputs import BoolSweep, EnumSweep, FloatSweep, IntSweep, StringSweep
+from bencher.variables.inputs import (
+    BoolSweep,
+    EnumSweep,
+    FloatSweep,
+    IntSweep,
+    PointsSweep,
+    StringSweep,
+)
 from bencher.variables.time import TimeEvent, TimeSnapshot
 
 if TYPE_CHECKING:
@@ -123,6 +130,11 @@ def sweep_var_to_optuna_dist(var: param.Parameter) -> optuna.distributions.BaseD
         return optuna.distributions.FloatDistribution(0, 1e20)
     if isinstance(var, TimeEvent):
         return optuna.distributions.CategoricalDistribution(var.values())
+    if isinstance(var, PointsSweep):
+        raise ValueError(
+            f"A result of the points sweep '{var.name}' cannot become an Optuna study: "
+            "a list of chosen points is not a search space"
+        )
 
     raise ValueError(f"This input type {type(var)} is not supported")
 

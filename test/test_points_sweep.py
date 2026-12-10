@@ -1,6 +1,5 @@
 """PointsSweep: a sweep over points that the caller chooses."""
 
-import importlib.util
 import pickle
 import random
 import uuid
@@ -390,11 +389,35 @@ def test_sweep_sequential_refuses_a_points_sweep():
         )
 
 
-def test_auto_plots_and_optuna_plots_do_not_raise():
+def test_auto_plots_do_not_raise():
     pytest.importorskip("panel")
     res = _bench(repeats=2).plot_sweep(
         "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
     )
     assert res.to_auto_plots() is not None
-    if importlib.util.find_spec("optuna") is not None:
-        res.to_optuna_plots()
+
+
+def test_optuna_conversion_names_the_points_sweep():
+    pytest.importorskip("optuna")
+    res = _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    with pytest.raises(ValueError, match="points sweep 'point' cannot become an Optuna study"):
+        res.bench_results_to_optuna_trials()
+
+
+def test_optuna_plots_show_the_points_sweep_error():
+    pytest.importorskip("optuna")
+    pytest.importorskip("panel")
+    res = _bench(repeats=2).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    text = res.to_optuna_plots()[0].object
+    assert "cannot become an Optuna study" in text
+
+
+def test_warm_start_warns_when_it_skips_a_points_result(caplog):
+    pytest.importorskip("optuna")
+    bench = _bench()
+    bench.plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    with caplog.at_level("WARNING", logger="bencher.bencher"):
+        bench.optimize(input_vars=["a", "b"], result_vars=["cost"], n_trials=1)
+    assert any("points sweep 'point'" in r.getMessage() for r in caplog.records)

@@ -2061,6 +2061,14 @@ class Bench(BenchPlotServer):
         """
         added = 0
         for res in self.results:
+            points = [iv for iv in res.bench_cfg.input_vars if isinstance(iv, PointsSweep)]
+            if points and set(target_names) <= set(res.bench_cfg.optuna_targets()):
+                logger.warning(
+                    "warm_start skips the result of the points sweep '%s': "
+                    "a points sweep result cannot seed an Optuna study",
+                    points[0].name,
+                )
+                continue
             try:
                 if len(res.ds.sizes) > 0:
                     trials = res.bench_results_to_optuna_trials(True, target_names)
