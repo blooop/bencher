@@ -107,7 +107,9 @@ def get_nearest_coords1D(val: Any, coords: list[Any]) -> Any:  # noqa: N802 - pu
 def hash_sha1(var: Any) -> str:
     """Hash a value without the PYTHONHASHSEED 'feature' that changes the hash per run.
 
-    Converts input to a consistent SHA1 hash string.
+    Converts input to a consistent SHA1 hash string. The text is encoded as UTF-8,
+    which gives the same bytes as ASCII for ASCII text, so existing cache keys stay
+    valid. Lone surrogates (from undecodable file names) pass through unchanged.
 
     Args:
         var (Any): The variable to hash
@@ -117,7 +119,9 @@ def hash_sha1(var: Any) -> str:
     """
     if hasattr(var, "__bencher_hash__") and callable(var.__bencher_hash__):
         var = var.__bencher_hash__()
-    return hashlib.sha1(str(var).encode("ASCII"), usedforsecurity=False).hexdigest()
+    return hashlib.sha1(
+        str(var).encode("utf-8", "surrogatepass"), usedforsecurity=False
+    ).hexdigest()
 
 
 def capitalise_words(message: str) -> str:
