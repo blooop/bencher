@@ -83,7 +83,8 @@ def points_result(
         title=title or bench_name,
         repeats=repeats,
     )
-    res, _, _, _ = ResultCollector().setup_dataset(cfg, datetime.now())
+    collector = ResultCollector()
+    res, _, _, _ = collector.setup_dataset(cfg, datetime.now())
     for rv in rvs:
         da = res.ds[rv.name]
         if da.dims != ("point", "repeat"):  # no over_time: nothing joins a history
@@ -91,5 +92,7 @@ def points_result(
         values = da.values
         for i, (_, g) in enumerate(groups):
             values[i, : len(g)] = g[rv.name].to_numpy(dtype=float)
+    for var in cfg.all_vars:
+        collector.add_metadata_to_dataset(res, var)
     res.post_setup()
     return res

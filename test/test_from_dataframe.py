@@ -161,3 +161,9 @@ def test_auto_plots_do_not_raise():
     if importlib.util.find_spec("panel") is None:
         pytest.skip("plotting is not installed")
     assert _import(_table(n=3)).to_auto_plots() is not None
+
+
+def test_the_result_units_reach_the_dataset_as_in_a_real_sweep():
+    da = _import(_table(n=2)).to_xarray()["time"]
+    assert da.attrs["units"] == "s"
+    assert da.attrs["long_name"] == "time"
