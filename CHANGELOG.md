@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cells_size_unclear` and `cells_not_judged`. `summary` gets the key
   `changed, size not clear`.
 - `evidence.md` has a line for the worst cell of each metric, with its interval.
+- **`bn.PointsSweep(points)`** sweeps a list of points that you choose (one dict of
+  inputs per point), not a grid. It is one dimension, `point`; each input is a
+  coordinate along it. The worker and the sample cache get the real inputs. A cell of a
+  points sweep is written as its label (`inflation=0.3, speed=0.5`). Units come from the
+  worker's inputs; there is no `units=` argument.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
