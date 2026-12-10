@@ -2,8 +2,11 @@
 
 import pickle
 import random
+import re
+import textwrap
 import uuid
-from enum import Enum, IntEnum
+from enum import Enum, IntEnum, auto
+from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
@@ -68,6 +71,13 @@ def test_defaults_do_not_override_a_point_and_other_constants_still_apply():
         const_vars={"mode": "y"},
     )
     assert TwoInputs.calls == [(0.1, 0.2, "y"), (0.3, 0.4, "y")]
+
+
+def test_worker_defaults_of_point_keys_are_dropped_without_const_vars():
+    TwoInputs.calls.clear()
+    res = _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS[:2])], result_vars=["cost"])
+    assert TwoInputs.calls == [(0.1, 0.2, "x"), (0.3, 0.4, "x")]
+    assert res.to_xarray()["cost"].values.ravel().tolist() == pytest.approx([1.2, 3.4])
 
 
 def test_a_point_key_in_explicit_const_vars_raises():
@@ -181,6 +191,8 @@ def test_key_order_of_a_point_does_not_change_its_label():
         ([{"a": [1, 2]}], TypeError, "must be a scalar"),
         ({"a": 0.1}, TypeError, "list of dicts"),
         ([{"point": 1}], ValueError, "sweep name"),
+        ([{"a": 0.1}, 5], TypeError, "non-empty dict of inputs, got 5"),
+        ([{}], TypeError, r"non-empty dict of inputs, got \{\}"),
     ],
 )
 def test_bad_points_raise(points, error, match):
@@ -283,6 +295,8 @@ def test_samples_per_var_and_subsampling_do_not_thin_points():
 
 def test_hash_persistent_differs_for_two_lists():
     assert bn.PointsSweep(POINTS).hash_persistent() != bn.PointsSweep(POINTS[:2]).hash_persistent()
+    same_count = [*POINTS[:2], {"a": 0.5, "b": 0.7}]
+    assert bn.PointsSweep(POINTS).hash_persistent() != bn.PointsSweep(same_count).hash_persistent()
 
 
 def test_over_time_with_the_same_list_keeps_point_coords():
@@ -421,3 +435,133 @@ def test_warm_start_warns_when_it_skips_a_points_result(caplog):
     with caplog.at_level("WARNING", logger="bencher.bencher"):
         bench.optimize(input_vars=["a", "b"], result_vars=["cost"], n_trials=1)
     assert any("points sweep 'point'" in r.getMessage() for r in caplog.records)
+
+
+class Color(Enum):
+    red = auto()
+    blue = auto()
+
+
+class EdgeInputs(bn.ParametrizedSweep):
+    color = bn.EnumSweep(Color)
+    flag = bn.BoolSweep()
+    x = bn.FloatSweep(default=1.0, bounds=(-1.0, 1.0))
+    out = bn.ResultFloat()
+
+    calls: ClassVar[list] = []
+
+    def benchmark(self):
+        EdgeInputs.calls.append((self.color, self.flag, repr(self.x)))
+        self.out = (1.0 if self.flag else 0.0) + (2.0 if self.color == Color.blue else 0.0)
+
+
+def _edge_bench(**run_kwargs):
+    run_kwargs.setdefault("auto_plot", False)
+    return EdgeInputs().to_bench(bn.BenchRunCfg(**run_kwargs))
+
+
+def test_enum_point_label_and_save_load_round_trip(tmp_path):
+    ps = bn.PointsSweep([{"color": Color.red, "x": 0.5}, {"color": Color.blue, "x": 0.5}])
+    assert [str(v) for v in ps.values()] == ["color=Color.red, x=0.5", "color=Color.blue, x=0.5"]
+    res = _edge_bench().plot_sweep("enum", input_vars=[ps], result_vars=["out"])
+    loaded = bn.load_result(bn.save_result(res, tmp_path / "enum.pkl"))
+    xr.testing.assert_identical(loaded.to_xarray(), res.to_xarray())
+    assert list(loaded.to_xarray()["color"].values) == [Color.red, Color.blue]
+    point = loaded.bench_cfg.input_vars[0].values()[1]
+    assert str(point) == "color=Color.blue, x=0.5"
+    assert point.inputs["color"] is Color.blue
+
+
+def test_points_sweep_counts_as_one_categorical_var():
+    res = _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    assert res.plt_cnt_cfg.cat_cnt == 1
+    assert res.plt_cnt_cfg.float_cnt == 0
+
+
+def test_bool_nan_and_negative_zero_points_run_and_stay_distinct():
+    EdgeInputs.calls.clear()
+    points = [
+        {"flag": True, "x": float("nan")},
+        {"flag": False, "x": -0.0},
+        {"flag": False, "x": 0.0},
+    ]
+    res = _edge_bench(cache_samples=True, clear_sample_cache=True, run_tag=uuid.uuid4().hex)
+    ds = res.plot_sweep("edge", input_vars=[bn.PointsSweep(points)], result_vars=["out"])
+    ds = ds.to_xarray()
+    assert [c[1:] for c in EdgeInputs.calls] == [(True, "nan"), (False, "-0.0"), (False, "0.0")]
+    assert list(ds["point"].values) == [
+        "flag=True, x=nan",
+        "flag=False, x=-0.0",
+        "flag=False, x=0.0",
+    ]
+    x = ds["x"].values
+    assert np.isnan(x[0])
+    assert np.signbit(x[1])
+    assert not np.signbit(x[2])
+    assert ds["out"].values.ravel().tolist() == [1.0, 0.0, 0.0]
+
+
+def test_one_point_list_runs():
+    res = _bench().plot_sweep("one", input_vars=[bn.PointsSweep(POINTS[:1])], result_vars=["cost"])
+    ds = res.to_xarray()
+    assert list(ds["point"].values) == ["a=0.1, b=0.2"]
+    assert list(ds["a"].values) == [0.1]
+    assert ds["cost"].values.ravel().tolist() == pytest.approx([1.2])
+
+
+def test_save_load_render_keeps_point_coords(tmp_path):
+    pytest.importorskip("panel")
+    res = _bench(repeats=2).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    path = bn.save_result(res, tmp_path / "pts.pkl")
+    loaded = bn.load_result(path)
+    ds = loaded.to_xarray()
+    assert list(ds["a"].values) == [0.1, 0.3, 0.5]
+    assert list(ds["b"].values) == [0.2, 0.4, 0.6]
+    assert ds["a"].attrs.get("units") == "m"
+    out = bn.render_report(path, tmp_path / "report")
+    assert out.exists()
+    assert out.stat().st_size > 0
+
+
+class DocWorker(bn.ParametrizedSweep):
+    inflation = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    speed = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    time = bn.ResultFloat(units="s")
+
+    def benchmark(self):
+        self.time = self.inflation + self.speed
+
+
+DOC_FILES = [
+    Path(__file__).parent.parent / "bencher" / "AGENT_GUIDE.md",
+    Path(__file__).parent.parent / "docs" / "how_to_use_bencher.md",
+]
+
+
+@pytest.mark.parametrize("doc", DOC_FILES, ids=lambda p: p.name)
+def test_points_sweep_doc_examples_run(doc):
+    blocks = [
+        textwrap.dedent(b)
+        for b in re.findall(r"```python\n(.*?)```", doc.read_text(), flags=re.DOTALL)
+        if "PointsSweep" in b
+    ]
+    assert blocks, f"no PointsSweep example in {doc}"
+    for code in blocks:
+        bench = DocWorker().to_bench(
+            bn.BenchRunCfg(auto_plot=False, run_tag=f"doc-{uuid.uuid4().hex}")
+        )
+        namespace = {"bn": bn, "bench": bench}
+        exec(code, namespace)  # noqa: S102
+        ds = namespace["ds"]
+        assert dict(ds.sizes) == {"point": 2, "repeat": 35}
+        assert ds["inflation"].dims == ("point",)
+        assert list(ds["inflation"].values) == [0.30, 0.45]
+        assert list(ds["speed"].values) == [0.5, 0.8]
+        assert ds["point"].values[0] == "inflation=0.3, speed=0.5"
+
+
+def test_doc_claims_close_values_are_two_points():
+    ps = bn.PointsSweep([{"a": 0.1 + 0.2}, {"a": 0.3}])
+    assert len(ps.values()) == 2
