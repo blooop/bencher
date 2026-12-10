@@ -366,6 +366,7 @@ def resolve_aggregate(
 
     Args:
         aggregate: Aggregation specification.
+
             - None / False: no aggregation
             - True: aggregate all but the first input dim, collapsing data
               to 1-D (the minimum for meaningful plots). With 0 or 1 input

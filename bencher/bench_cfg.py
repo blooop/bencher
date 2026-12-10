@@ -138,10 +138,10 @@ class BenchRunCfg(BenchPlotSrvCfg):
         # Or set an exact sample count directly:
         run_cfg = BenchRunCfg(samples_per_var=20)
 
-    Subsampling Divisions-to-samples mapping
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    .. rubric:: Subsampling Divisions-to-samples mapping
+
     ========= ======= ========= ======= ========= =======
-    Subsampling Divisions  Samples Subsampling Divisions  Samples Subsampling Divisions  Samples
+    Divisions Samples Divisions Samples Divisions Samples
     ========= ======= ========= ======= ========= =======
     1         1       5         9       9         129
     2         2       6         17      10        257
@@ -818,8 +818,7 @@ class BenchCfg(BenchRunCfg):
             * ``only_plot=True`` forces ``cache_results=True``, and turns a cache
               miss into ``FileNotFoundError`` instead of a re-run.
 
-        Per-sample cache (``cache_samples``, ``overwrite_sample_cache``,
-        ``clear_sample_cache``):
+        Per-sample cache (``cache_samples``, ``overwrite_sample_cache``, ``clear_sample_cache``):
             * Independent of the benchmark-level cache: this one caches individual
               benchmark-function calls rather than the finished result.
             * With ``cache_samples=False`` no sample cache is opened at all, so
