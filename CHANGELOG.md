@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
+  when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+
+### Changed
+- `bencher --help` lists every command, `guide`, `ab` and `compare` included.
+- The API docs no longer list private names (names that start with `_`).
+
 ### Fixed
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A light install no longer loses a sweep's samples.** `bn.run` (default `show`)
   skips the HTML report with one log line and returns the results. A run that asks to
   save, publish or export the report (`save=True`, `publish=True`, `report_directory`,
