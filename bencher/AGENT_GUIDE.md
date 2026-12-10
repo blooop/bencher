@@ -66,5 +66,10 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - Make each independent parameter its own sweep variable; bencher builds the grid.
 - For history and regression checks, keep each run on the same history:
   `bn.run(example_fn, repeats=5, over_time=True, run_cfg=bn.BenchRunCfg(regression_detection=True))`.
+- Regression detection checks the mean over the grid and each cell of the grid. A cell
+  counts only when its move also clears the noise at a 5% false-alarm rate for the whole
+  grid, so give each cell 3 or more repeats. The summary names the cell:
+  `cost @ obj=mug, speed=2.0: +14.72% change (baseline=12.01, current=13.78, method=percentage, threshold=±10%)`.
+  With `regression_fail=True`, one regressed cell fails the run.
 
 `bencher guide` prints this file.

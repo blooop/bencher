@@ -36,7 +36,10 @@ Numpy only, so it works on a light install.
 
 from __future__ import annotations
 
+import math
 import warnings
+from functools import lru_cache
+from statistics import NormalDist
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -100,6 +103,99 @@ def stat_verdict(
     if direction == "maximize":
         return IMPROVED if rose else REGRESSED
     return INCREASED if rose else DECREASED
+
+
+# Above this many degrees of freedom the Cornish-Fisher series is exact to 4 digits.
+_T_SERIES_DF = 300
+
+
+def _t_central_mass(theta: float, df: int) -> float:
+    """``P(|T| < sqrt(df) * tan(theta))`` for Student's t with integer *df*.
+
+    The closed form for integer degrees of freedom (Abramowitz and Stegun 26.7.3-4).
+    """
+    c2, s, c = math.cos(theta) ** 2, math.sin(theta), math.cos(theta)
+    term = total = 1.0
+    if df % 2:
+        if df == 1:
+            return 2.0 * theta / math.pi
+        for k in range(1, (df - 1) // 2):
+            term *= 2 * k / (2 * k + 1) * c2
+            total += term
+        return 2.0 / math.pi * (theta + s * c * total)
+    for k in range(1, df // 2):
+        term *= (2 * k - 1) / (2 * k) * c2
+        total += term
+    return s * total
+
+
+@lru_cache(maxsize=256)
+def _t_quantile(p: float, df: float) -> float:
+    """The *p* quantile (``p > 0.5``) of Student's t, with *df* rounded down.
+
+    Numpy and the standard library only, so it works on a light install. Rounding
+    *df* down widens the interval, which errs on the side of fewer alarms.
+    """
+    df = max(1, int(df))
+    if df > _T_SERIES_DF:
+        z = NormalDist().inv_cdf(p)
+        return (
+            z
+            + (z**3 + z) / (4 * df)
+            + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * df**3)
+        )
+    target = 2.0 * p - 1.0
+    low, high = 0.0, math.pi / 2.0
+    for _ in range(80):
+        mid = (low + high) / 2.0
+        if _t_central_mass(mid, df) < target:
+            low = mid
+        else:
+            high = mid
+    return math.sqrt(df) * math.tan((low + high) / 2.0)
+
+
+def _welch_interval(
+    before: np.ndarray, after: np.ndarray, alpha: float
+) -> tuple[float, float, float] | None:
+    """``mean(after) - mean(before)`` with its two-sided ``1 - alpha`` Welch t interval.
+
+    The degrees of freedom are Hsu's ``min(na, nb) - 1``, not the Welch-Satterthwaite
+    estimate. At the far tail that a Bonferroni level asks for, with few samples on a
+    side, the Satterthwaite estimate gives too many false alarms (about 3.5 times the
+    stated rate at 3 against 9 samples and a 1 - 0.05/400 level); Hsu's rule keeps
+    the rate at or under the stated level for any ratio of the two variances.
+
+    A side with one finite sample borrows the other side's spread. Returns ``None``
+    when neither side has two finite samples (no estimate of the noise), or a side
+    has none.
+    """
+    before, after = _finite(before), _finite(after)
+    nb, na = len(before), len(after)
+    if nb == 0 or na == 0 or max(nb, na) < MIN_SAMPLES:
+        return None
+    diff = float(after.mean() - before.mean())
+    if na < MIN_SAMPLES or nb < MIN_SAMPLES:
+        spread = before if na < MIN_SAMPLES else after  # the side with 2+ samples
+        se2 = float(spread.var(ddof=1)) * (1.0 / na + 1.0 / nb)
+        df = len(spread) - 1
+    else:
+        se2 = float(after.var(ddof=1)) / na + float(before.var(ddof=1)) / nb
+        df = min(na, nb) - 1
+    half = _t_quantile(1.0 - alpha / 2.0, df) * math.sqrt(se2)
+    return diff, diff - half, diff + half
+
+
+def _mean_interval(values: np.ndarray, alpha: float) -> tuple[float, float, float] | None:
+    """``mean(values)`` with its two-sided ``1 - alpha`` t interval, or ``None`` below 2."""
+    values = _finite(values)
+    n = len(values)
+    if n < MIN_SAMPLES:
+        return None
+    mean = float(values.mean())
+    half = _t_quantile(1.0 - alpha / 2.0, n - 1) * float(values.std(ddof=1)) / math.sqrt(n)
+    return mean, mean - half, mean + half
 
 
 def _record(

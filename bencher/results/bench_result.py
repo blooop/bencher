@@ -691,12 +691,13 @@ class BenchResult(
         # An overlay needs history to plot against: the absolute method has
         # none, and a first run has a report but only one over_time point.
         overlay_vars = self.regression_overlay_vars()
-        plottable = [r for r in report.results if r.variable in overlay_vars]
+        pooled = [r for r in report.results if r.cell is None]
+        plottable = [r for r in pooled if r.variable in overlay_vars]
         if not report.has_regressions and not plottable:
             return []
 
-        regressed = len(report.regressed_variables)
-        total = len(report.results)
+        regressed = len({r.variable for r in report.regressed_variables})
+        total = len(pooled)
         subtitle = (
             f"{regressed} of {total} metric(s) regressed against their history"
             if regressed
