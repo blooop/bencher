@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
+  when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+
 ### Changed
+- `bencher --help` lists every command, `guide`, `ab` and `compare` included.
+- The API docs no longer list private names (names that start with `_`).
 - **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
   value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
   per-sweep summaries only (sampling, call counts, cache size), so the line count no
   longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
   lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
   `logging.getLogger("bencher").setLevel(logging.DEBUG)`.
+
+### Fixed
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 
 ## [2.3.0] - 2026-11-25
 
