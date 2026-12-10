@@ -598,14 +598,14 @@ class FutureCache:
         self.worker_wrapper_call_count += 1
 
         if prefetched is not None and job.job_key in prefetched:
-            logger.info(f"Found job: {job.job_id} in cache (prefetched)")
+            logger.debug("Found job: %s in cache (prefetched)", job.job_id)
             self.worker_cache_call_count += 1
             return JobFuture(job=job, res=prefetched[job.job_key])
 
         if self.cache is not None and not self.overwrite:
             cached = self.cache.get(job.job_key, _MISSING)
             if cached is not _MISSING:
-                logger.info(f"Found job: {job.job_id} in cache, loading...")
+                logger.debug("Found job: %s in cache, loading...", job.job_id)
                 self.worker_cache_call_count += 1
                 return JobFuture(job=job, res=cached)
 
@@ -652,7 +652,7 @@ class FutureCache:
             suffix (str): Additional text to add to the log message
         """
         msg = "OVERWRITING" if self.overwrite else "NOT in"
-        logger.info(f"{job.job_id} {msg} cache{suffix}")
+        logger.debug("%s %s cache%s", job.job_id, msg, suffix)
 
     def clear_call_counts(self) -> None:
         """Clear the worker and cache call counts, to help debug and assert caching is happening properly."""

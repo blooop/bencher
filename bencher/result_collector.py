@@ -492,10 +492,10 @@ class ResultCollector:
                 bench_res, job_result.job.job_id, worker_job.function_input, exc
             )
             return
-        logger.info(f"{job_result.job.job_id}:")
+        logger.debug("%s:", job_result.job.job_id)
         if bench_res.bench_cfg.print_bench_inputs:
             for k, v in worker_job.function_input.items():
-                logger.info(f"\t {k}:{v}")
+                logger.debug("\t %s:%s", k, v)
 
         result_dict = result if isinstance(result, dict) else result.param.values()
         idx = worker_job.index_tuple
@@ -540,7 +540,7 @@ class ResultCollector:
                 ) from None
             result_value = _materialize_result_value(rv, result_value)
             if bench_run_cfg.print_bench_results:
-                logger.info(f"{rv.name}: {result_value}")
+                logger.debug("%s: %s", rv.name, result_value)
 
             if isinstance(rv, XARRAY_MULTIDIM_RESULT_TYPES):
                 _set_result_value(bench_res, rv_arrays, rv.name, idx, result_value)

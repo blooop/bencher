@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
+  value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
+  per-sweep summaries only (sampling, call counts, cache size), so the line count no
+  longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
+  lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
+  `logging.getLogger("bencher").setLevel(logging.DEBUG)`.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added

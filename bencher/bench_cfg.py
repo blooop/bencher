@@ -330,11 +330,13 @@ class BenchRunCfg(BenchPlotSrvCfg):
     # These parameters control console output and reporting
 
     print_bench_inputs: bool = param.Boolean(
-        True, doc="Print the inputs to the benchmark function every time it is called"
+        True,
+        doc="Log the inputs to the benchmark function every time it is called (at DEBUG level)",
     )
 
     print_bench_results: bool = param.Boolean(
-        True, doc="Print the results of the benchmark function every time it is called"
+        True,
+        doc="Log the results of the benchmark function every time it is called (at DEBUG level)",
     )
 
     summarise_constant_inputs: bool = param.Boolean(
