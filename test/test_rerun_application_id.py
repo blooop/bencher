@@ -84,6 +84,9 @@ class TestRerunApplicationId:
         assert app_id.startswith("bench--")
         assert ENTRY_NAME.fullmatch(app_id), app_id
 
+    def test_names_with_different_unpaired_surrogates_keep_different_ids(self):
+        assert rerun_application_id("bench\udc80") != rerun_application_id("bench\udc81")
+
     def test_an_empty_name_falls_back_to_bencher(self):
         assert rerun_application_id("") == "bencher"
 
