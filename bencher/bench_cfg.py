@@ -156,10 +156,10 @@ class BenchRunCfg(BenchPlotSrvCfg):
         use_optuna (bool): Show optuna plots
         summarise_constant_inputs (bool): Print the inputs that are kept constant
                                          when describing the sweep parameters
-        print_bench_inputs (bool): Print the inputs to the benchmark function
-                                  every time it is called
-        print_bench_results (bool): Print the results of the benchmark function
-                                   every time it is called
+        print_bench_inputs (bool): Log the inputs to the benchmark function
+                                  on each call (at DEBUG level)
+        print_bench_results (bool): Log the results of the benchmark function
+                                   on each call (at DEBUG level)
         clear_history (bool): Clear historical results
         max_time_events (int): Maximum number of over_time events to retain. None means unlimited.
         max_slider_points (int): Maximum time points in the over_time slider. Defaults to 10,
