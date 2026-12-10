@@ -94,7 +94,6 @@ def test_to_pandas_of_a_grid_sweep():
     assert (df["y"] == df["x"] * 2).all()
 
 
-
 def test_an_imported_grid_against_its_grid_sweep_is_not_comparable():
     res = (
         Grid()
@@ -105,6 +104,7 @@ def test_an_imported_grid_against_its_grid_sweep_is_not_comparable():
     (metric,) = compare_results(res, imported)["metrics"]
     assert metric["verdict"] == "not comparable"
     assert "points list" in metric["reason"]
+
 
 def test_save_load_and_json(tmp_path):
     res = _import(_table(n=5), result_vars=[_time_var(claim="< 5")])
