@@ -273,7 +273,7 @@ def test_a_categorical_sweep_is_a_table_not_a_chart():
         _shift(-0.3, input_vars=("mode",), repeats=3, noisy=True),
     )
     assert "```mermaid" not in md
-    assert "| mode | before | after | change | 95% CI |" in md
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in md
     rows = re.findall(r"^\| (eco|normal|sport) \|.*\|$", md, re.MULTILINE)
     assert rows == ["eco", "normal", "sport"]
     eco = re.search(r"^\| eco \|.*$", md, re.MULTILINE)[0]
@@ -499,6 +499,16 @@ def test_a_category_table_renders_one_line_per_row():
     plan = CategoryTable("mode", (CategoryRow("eco", 1.05, 0.55, change),))
     table = category_table("m", None, plan)
     assert table.splitlines()[-1].startswith("| eco | 1.05 | 0.55 | -0.5 | [")
+
+
+def test_a_category_table_says_its_interval_is_for_one_row_alone():
+    # The worst-cell line uses an interval corrected for the number of cells, so it can
+    # give the same cell a wider interval and another word: the table says why.
+    change = unpaired_change(np.array([1.0, 1.1]), np.array([0.5, 0.6]), "minimize", 10.0)
+    plan = CategoryTable("mode", (CategoryRow("eco", 1.05, 0.55, change),))
+    table = category_table("m", None, plan)
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in table
+    assert "worst-cell line" in table.splitlines()[1]
 
 
 def test_a_metric_with_no_direction_that_falls_decreased():

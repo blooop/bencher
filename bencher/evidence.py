@@ -803,12 +803,19 @@ def _ci_cell(change: dict) -> str:
 
 
 def category_table(name: str, units: str | None, plan: CategoryTable) -> str:
-    """A Markdown table: one row per category, with the change and its 95% CI."""
+    """A Markdown table: one row per category, with the change and its 95% CI.
+
+    The CI is for one row alone. The worst-cell line uses an interval corrected for
+    the number of cells, so it can be wider and give the same cell another word; the
+    line under the title says so.
+    """
     metric = f"{name} ({units})" if units else name
     lines = [
         f"**{_cell(metric)}** by {_cell(plan.input_name)}: before vs after",
+        "*Each 95% CI is for its row alone. The worst-cell line corrects for the number"
+        " of cells, so its interval is wider and its word can differ.*",
         "",
-        f"| {_cell(plan.input_name)} | before | after | change | 95% CI |",
+        f"| {_cell(plan.input_name)} | before | after | change | 95% CI (this row alone) |",
         "| --- | ---: | ---: | ---: | --- |",
     ]
     lines.extend(
