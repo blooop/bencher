@@ -203,7 +203,8 @@ def resolve_point_inputs(
     point at the default. Such defaults are dropped. A clash that the caller wrote is an
     error: a point key that is also another input variable, a key in two points
     sweeps, a key that the caller passed in ``const_vars``, or a key that is not an
-    input of the worker class.
+    input of the worker class. The name of a points sweep must not be an input
+    variable, an input of the worker class, or a key in ``const_vars``.
 
     Returns:
         The constants with the point keys removed.
@@ -222,8 +223,24 @@ def resolve_point_inputs(
         if worker_class_instance is not None
         else None
     )
+    const_names = {cv[0].name for cv in const_vars}
     owner: dict[str, str] = {}
     for ps in points_sweeps:
+        if ps.name in other_inputs:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also an input variable. "
+                f"Give the points sweep another name."
+            )
+        if worker_inputs is not None and ps.name in worker_inputs:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also an input of "
+                f"{type(worker_class_instance).__name__}. Give the points sweep another name."
+            )
+        if ps.name in const_names:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also in const_vars. "
+                f"Give the points sweep another name."
+            )
         for key in ps.point_keys():
             if key in other_inputs:
                 raise ValueError(

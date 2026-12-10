@@ -162,6 +162,27 @@ def test_key_in_two_points_sweeps_raises():
         )
 
 
+def test_a_name_that_is_a_worker_input_raises():
+    with pytest.raises(ValueError, match="name 'mode' is also an input of TwoInputs"):
+        _bench().plot_sweep(
+            "pts",
+            input_vars=[bn.PointsSweep([{"a": 0.1}, {"a": 0.3}], name="mode")],
+            result_vars=["cost"],
+            const_vars={"mode": "y"},
+        )
+
+
+def test_a_name_that_is_not_a_worker_input_runs():
+    TwoInputs.calls.clear()
+    _bench().plot_sweep(
+        "pts",
+        input_vars=[bn.PointsSweep([{"a": 0.1}, {"a": 0.3}], name="case")],
+        result_vars=["cost"],
+        const_vars={"mode": "y"},
+    )
+    assert TwoInputs.calls == [(0.1, 0.0, "y"), (0.3, 0.0, "y")]
+
+
 def test_points_times_a_grid_dim():
     TwoInputs.calls.clear()
     res = _bench().plot_sweep(
