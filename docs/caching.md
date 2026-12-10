@@ -32,8 +32,13 @@ Two more stores live alongside them:
 > reads it. The same applies to a directory that you pass with `--cachedir` or
 > `BENCHER_CACHE_DIR` (see [Finding blobs at render time](#finding-blobs-at-render-time)).
 > `diskcache` has a known issue of this kind (CVE-2025-69872) with no fixed release yet.
-> Never restore a cache directory from an untrusted source — for example a CI cache that a
-> pull request from a fork can write, or a tarball that someone else made.
+> A fixed `diskcache` release will not remove the risk, because bencher's own blob and
+> result files are pickles too. Load only a result `.pkl` (`bencher result.pkl`,
+> `bn.load_result()`, the `extra_roots` of `bn.clean_orphaned_blobs()`) or a history
+> snapshot that you wrote, or that a trusted CI run on trusted code wrote.
+> Never restore a cache directory from an untrusted source — for example a tarball that
+> someone else made, or a CI cache or artifact from a run that a pull request from a fork
+> can influence through its workflow, its code or its cache inputs.
 
 The important asymmetry: only the sample cache records partial progress. If your benchmark
 function can crash, or the sweep is long enough that you might interrupt it, `cache_samples`
@@ -248,8 +253,9 @@ tar -xf cachedir.tar -C /data/restored
 bencher result.pkl out/ --cachedir /data/restored/cachedir
 ```
 
-Do this only with a tarball that your own CI wrote: bencher loads the pickles in it (see the
-warning [above](#the-two-caches)).
+Do this only with a tarball from a trusted CI run on trusted code, never one from a run that
+a pull request from a fork can influence (its workflow, its code or its cache inputs):
+bencher loads the pickles in it (see the warning [above](#the-two-caches)).
 
 Without it, those cells render as a placeholder naming the blob it could not find. The
 directory a saved reference happens to carry is never used as a place to look — a location

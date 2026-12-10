@@ -35,8 +35,12 @@ plot, add `[full]`.
 > **Security: use only a cache directory that you created.** The `cachedir/` that bencher
 > writes holds pickles, and bencher loads them, so anyone who can write that directory, or
 > one that you pass with `--cachedir` or `BENCHER_CACHE_DIR`, can run code in your process. The `diskcache` dependency has a known issue of this kind
-> (CVE-2025-69872) with no fixed release yet. Never restore a cache directory from an
-> untrusted source, for example a CI cache that a pull request from a fork can write.
+> (CVE-2025-69872) with no fixed release yet, but a fix there will not remove the risk:
+> bencher's own blob and result files are pickles too. Load only a result `.pkl`
+> (`bencher result.pkl`, `bn.load_result()`) or a history snapshot that you wrote, or that a
+> trusted CI run on trusted code wrote. Never restore a cache directory from an untrusted
+> source, for example a CI cache or artifact from a run that a pull request from a fork can
+> influence through its workflow, its code or its cache inputs.
 
 ```python
 import math
