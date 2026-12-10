@@ -1302,8 +1302,7 @@ def _summary(comparison: dict) -> str:
 
 
 def unpaired_warnings(comparison: dict) -> list[str]:
-    """One message per metric that only one side declares, and one per point that
-    only one side measured."""
+    """One message per metric, or per point, that only one side has."""
     unpaired = comparison.get("unpaired", {})
     points = unpaired.get("points", {})
     return [

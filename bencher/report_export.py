@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import xarray as xr
 
 from bencher.change_stats import change_between, not_comparable
 from bencher.claims import evaluate_claim, outcome_to_dict
@@ -46,6 +45,7 @@ from bencher.verdict import _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
+    import xarray as xr
 
     from bencher.bench_cfg import BenchRunCfg
     from bencher.regression import RegressionResult

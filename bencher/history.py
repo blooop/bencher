@@ -350,7 +350,7 @@ def collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Datas
             values.append(present[0] if present else np.nan)
         # Infer the dtype from the values: a str coord filled with NaN is an object
         # array, and the newest run's dtype may be too narrow for an older value.
-        ds_old = ds_old.drop_vars(name).assign_coords(
+        ds_old = ds_old.drop_vars([name]).assign_coords(
             {name: (dim, np.asarray(values), dict(old.attrs))}
         )
     return ds_old
@@ -377,7 +377,7 @@ def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
         other = [d for d in da.dims if d not in (dim, "over_time")]
         has_value = da.notnull().any(dim=other) if other else da.notnull()
         # A run with no value at all (before the column was born) does not count.
-        run_has_data = has_value.any(dim=dim)
+        run_has_data = has_value.any(dim=[dim])
         keep = (has_value | ~run_has_data).all(dim="over_time")
         if not bool(keep.all()):
             da = da.isel({dim: keep.values})
@@ -561,9 +561,12 @@ def _dim_coords(ds: xr.Dataset) -> dict[Hashable, xr.DataArray]:
 
 
 def _common_dtype(parts: list[xr.DataArray]) -> np.dtype:
-    """A dtype that holds the values of every run: an older run may hold a wider
-    value (``1.5`` before ``2``, a longer str) than the newest run's dtype. Values of
-    different kinds (a str and a number, a bool and a float) stay as they are."""
+    """A dtype that holds the values of every run.
+
+    An older run may hold a wider value (``1.5`` before ``2``, a longer str) than the
+    newest run's dtype. Values of different kinds (a str and a number, a bool and a
+    float) stay as they are.
+    """
     kinds = {p.dtype.kind for p in parts}
     if len(kinds) == 1 or kinds <= {"i", "u", "f"}:
         try:

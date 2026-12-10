@@ -845,7 +845,7 @@ def test_points_list_kept_after_a_swap_keeps_the_history():
 def test_points_history_written_by_a_plain_concat_still_joins(monkeypatch):
     """A record whose input coord has an over_time dim (a plain concat after a swap,
     as the code before this fix wrote it) joins the next run, with one value per point."""
-    import bencher.history as history  # noqa: PLC0415
+    from bencher import history
 
     swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
     tag = f"points-old-record-{uuid.uuid4().hex}"
@@ -878,7 +878,7 @@ def test_points_history_written_by_a_plain_concat_still_joins(monkeypatch):
 @pytest.mark.parametrize(
     "lists",
     [
-        pytest.param([_POINTS, _POINTS + [{"a": 0.9, "b": 0.9}]], id="added"),
+        pytest.param([_POINTS, [*_POINTS, {"a": 0.9, "b": 0.9}]], id="added"),
         pytest.param([_POINTS, _POINTS[1:]], id="removed"),
         pytest.param([_POINTS, [*_POINTS[:2], {"a": 0.9, "b": 0.9}]], id="swapped"),
         pytest.param([_POINTS, _POINTS[:2], _POINTS], id="removed-then-back"),
@@ -907,6 +907,40 @@ def test_points_list_change_is_not_a_regression(lists):
         assert not res.regression_report.has_regressions, res.regression_report.summary()
 
 
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", DeprecationWarning)
+
+    class _HmapWorker(bn.ParametrizedSweep):
+        a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+        out = bn.ResultHmap()
+
+        def benchmark(self):
+            import holoviews as hv
+
+            self.out = hv.Text(0, 0, str(self.a))
+
+
+def test_points_history_with_no_data_var_keeps_point_coords():
+    """A history with no data-var result (only a ResultHmap) still keeps a(point)."""
+    tag = f"points-hmap-{uuid.uuid4().hex}"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for i, pts in enumerate([[0.1, 0.3], [0.1, 0.5]]):
+            bench = _HmapWorker().to_bench(
+                BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+            )
+            res = bench.plot_sweep(
+                "points hmap",
+                input_vars=[bn.PointsSweep([{"a": x} for x in pts])],
+                result_vars=["out"],
+                time_src=f"ev{i}",
+            )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert ds["a"].dims == ("point",)
+    assert ds["a"].values.tolist() == [0.1, 0.3, 0.5]
+
+
 class _ScaledPointsWorker(_PointsWorker):
     scale = 1.0
 
@@ -917,7 +951,7 @@ class _ScaledPointsWorker(_PointsWorker):
 def test_points_list_change_keeps_a_real_change_a_regression(monkeypatch):
     """A shared point whose value changes is still a regression when the list changes."""
     tag = f"points-real-regression-{uuid.uuid4().hex}"
-    for i, (pts, scale) in enumerate([(_POINTS, 1.0), (_POINTS[1:] + [{"a": 0.9, "b": 0.9}], 2.0)]):
+    for i, (pts, scale) in enumerate([(_POINTS, 1.0), ([*_POINTS[1:], {"a": 0.9, "b": 0.9}], 2.0)]):
         monkeypatch.setattr(_ScaledPointsWorker, "scale", scale)
         bench = _ScaledPointsWorker().to_bench(
             BenchRunCfg(
@@ -969,7 +1003,7 @@ def test_points_history_input_coords_keep_old_values_of_another_dtype():
 
 def test_points_history_input_coords_of_mixed_kinds_keep_their_values():
     """A number in one run and a str in another stay a number and a str."""
-    from bencher.history import _concat_keep_dim_coords  # noqa: PLC0415
+    from bencher.history import _concat_keep_dim_coords
 
     def run(t, label, value):
         return xr.Dataset(

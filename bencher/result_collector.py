@@ -27,13 +27,14 @@ from bencher.history import (
     HistoryEvent,
     HistoryEventKind,
     OnHistoryReset,
+    _concat_keep_dim_coords,
     apply_policy,
+    collapse_over_time_coords,
     column_meta,
     current_time_value,
     data_var_columns,
     default_series_id,
     diff_summaries,
-    collapse_over_time_coords,
     incompatible_reason,
     last_seen_key,
     legacy_last_seen_key,
@@ -846,7 +847,8 @@ class ResultCollector:
             else:
                 logger.info("loading historical data from cache")
                 ds_old = collapse_over_time_coords(record["dataset"], dataset)
-                record = {**record, "dataset": ds_old}
+                record = dict(record)
+                record["dataset"] = ds_old
                 execution_metadata = dict(record.get("event_metadata", {}))
                 incompatible = incompatible_reason(ds_old, dataset)
                 if incompatible:
@@ -862,9 +864,10 @@ class ResultCollector:
                     )
                     events.extend(reconcile_events)
                 else:
-                    # No column information (result_vars not supplied): plain
-                    # append, preserving whatever metadata the record carries.
-                    merged = xr.concat([ds_old, dataset], "over_time")
+                    # No column information (result_vars not supplied): append,
+                    # preserving whatever metadata the record carries. Keep each
+                    # point's input coords one-dimensional, as reconcile does.
+                    merged = _concat_keep_dim_coords(ds_old, dataset)
                     columns_meta = record.get("columns") or {}
                     retired = record.get("retired") or {}
 
