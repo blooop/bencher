@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   side, but its mean does not clear the margin. The summary lists the cell, and
   `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
   not a regression and never fails a run.
+- **`bencher compare` and `bencher ab` judge each cell of the input grid.** Each metric
+  gets `cells` (one record per cell: `inputs`, `n_baseline`, `n_candidate`,
+  `baseline_mean`, `mean_diff`, `change_percent`, `ci_low`, `ci_high`, `ci_level`,
+  `noise`, `verdict`) and the counts `cells_total`, `cells_regressed`, `cells_improved`,
+  `cells_size_unclear` and `cells_not_judged`. `summary` gets the key
+  `changed, size not clear`.
+- `evidence.md` has a line for the worst cell of each metric, with its interval.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
@@ -35,6 +42,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`speed=2`), strings with no quotes.
 - The scorecard keeps one record per variable: the first that regressed, so a regressed
   cell shows under a clean grid mean.
+- A metric's `verdict` is `regressed` when its grid mean or any cell regressed; else
+  `changed, size not clear`; else `improved` when the mean or any cell improved; else
+  `unchanged`. `regressed` is `verdict == "regressed"`.
+- The first line of `evidence.md` counts metrics and cells apart and names the margin:
+  `**bencher A/B:** metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 20
+  regressed; margin ±10% — baseline ... → candidate ...`.
+- A compare has one run on each side, so a cell's interval uses the repeat noise only,
+  and the cell says so (`noise: "repeat noise only"`).
+- The per-category table in `evidence.md` says that its 95% interval is for one row
+  alone. The `--report` page says that it runs its own tests, so a verdict there can
+  differ from `--json`.
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
