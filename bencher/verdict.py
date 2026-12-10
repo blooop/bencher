@@ -13,8 +13,6 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from bencher.variables.inputs import POINTS_DIM
-
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -28,6 +26,10 @@ _MAXIMIZE = "maximize"
 # margin, so the data show a change and cannot say whether it matters. It never fails
 # a run and never counts as a regression.
 CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
+
+# The default name of the dim of a points sweep (``bn.PointsSweep``). It lives here so
+# this light module needs no import of the sweep classes.
+POINTS_DIM = "point"
 
 
 def _value_text(value: object) -> str:
