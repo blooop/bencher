@@ -57,10 +57,11 @@ def test_compare_gives_a_verdict_to_the_shared_point_that_moved():
     assert cells[_label(POINTS[1])] == "regressed"
     assert cells[_label(POINTS[0])] != "regressed"
     assert cells[_label(POINTS[2])] != "regressed"
-    # The point only the baseline has gets no cell; the one only the candidate has is
-    # not judged, and both are listed as left out.
+    # A point only one side has gets no cell and is not counted as "not judged": it is
+    # listed once, as left out.
     assert _label(POINTS[3]) not in cells
-    assert cells[_label(NEW)] == "not judged"
+    assert _label(NEW) not in cells
+    assert metric["cells_not_judged"] == 0
     assert comparison["unpaired"]["points"] == {
         "baseline_only": [_label(POINTS[3])],
         "candidate_only": [_label(NEW)],
@@ -75,6 +76,32 @@ def test_compare_ignores_a_large_value_on_a_point_only_the_candidate_has():
     (metric,) = comparison["metrics"]
     assert metric["verdict"] == "unchanged"
     assert metric["cells_regressed"] == 0
+
+
+def test_compare_judges_each_point_at_the_level_of_the_shared_points():
+    # Detection decides at 1 - 0.05/m over the shared points; the interval shown with
+    # each cell is at the same level, so the interval is the one behind the verdict.
+    random.seed(13)
+    base = _run(POINTS[:2], {})
+    cand = _run([*POINTS, NEW], {0.3: 5.0})  # three candidate-only points
+    (metric,) = compare_results(base, cand)["metrics"]
+    assert [c["inputs"]["point"] for c in metric["cells"]] == [_label(p) for p in POINTS[:2]]
+    assert [c["ci_level"] for c in metric["cells"]] == pytest.approx([1 - 0.05 / 2] * 2)
+    moved = next(c for c in metric["cells"] if c["verdict"] == "regressed")
+    assert moved["ci_low"] > 0
+
+
+def test_compare_with_no_shared_point_is_not_comparable():
+    random.seed(14)
+    base = _run(POINTS[:2], {})
+    cand = _run(POINTS[2:], {0.5: 50.0})
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert (metric["verdict"], metric["regressed"]) == ("not comparable", False)
+    assert metric["reason"] == "no shared point"
+    assert comparison["summary"]["not comparable"] == 1
+    first = bn.evidence_markdown(base, cand, comparison=comparison).splitlines()[0]
+    assert "1 not comparable (no shared point)" in first
 
 
 def _cost() -> ResultFloat:
@@ -124,3 +151,25 @@ def test_detection_flags_the_shared_point_and_never_the_new_one(new_value):
 def test_detection_of_a_new_point_alone_is_clean():
     report = detect_regressions(_history(shift=0.0, new_value=1000.0), _Cfg(), _RunCfg())
     assert not any(r.regressed for r in report.results)
+
+
+def test_a_point_one_earlier_run_left_out_is_still_judged():
+    # Six runs; the fifth left out the last point, and the sixth has it back 3x slower.
+    # The point has four other earlier runs, so it has a history of its own.
+    rng = np.random.default_rng(1)
+    values = 10.0 * (1.0 + 0.01 * rng.standard_normal((6, len(POINTS), 5)))
+    values[4, 3, :] = np.nan
+    values[5, 3, :] *= 3.0
+    ds = xr.Dataset(
+        {"cost": (["over_time", "point", "repeat"], values)},
+        coords={
+            "over_time": np.arange(6),
+            "point": [_label(p) for p in POINTS],
+            "a": ("point", [p["a"] for p in POINTS]),
+            "b": ("point", [p["b"] for p in POINTS]),
+            "repeat": np.arange(5),
+        },
+    )
+    report = detect_regressions(ds, _Cfg(), _RunCfg())
+    cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
+    assert cells == [{"point": _label(POINTS[3])}]
