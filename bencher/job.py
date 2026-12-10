@@ -6,9 +6,11 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from enum import auto
+from pathlib import Path
 from typing import Any, Protocol, assert_never, runtime_checkable
 
 from diskcache import Cache
+from diskcache.core import DBNAME
 from strenum import StrEnum
 
 from .utils import hash_sha1
@@ -691,6 +693,10 @@ class FutureCache:
         logger.info(f"clearing the sample cache for tag: {tag}")
         removed_vals = self.cache.evict(tag)
         logger.info(f"removed: {removed_vals} items from the cache")
+
+    def database_missing(self) -> bool:
+        """Return True when the cache's database file is gone, for example after ``clear_all()``."""
+        return self.cache is not None and not Path(self.cache.directory, DBNAME).is_file()
 
     def close(self) -> None:
         """Close the cache and shutdown the executor if they exist."""

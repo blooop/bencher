@@ -921,6 +921,12 @@ class Bench(BenchPlotServer):
         """Body of :meth:`run_sweep`; the caller closes the collector caches."""
         timings = SweepTimings()
 
+        if self.sample_cache is not None and self.sample_cache.database_missing():
+            # clear_all() deleted the cache directory under this live Bench. diskcache
+            # would reconnect to the deleted file and fail, so drop the old cache (the
+            # last sweep closed it) and let the code below open a new one.
+            self.sample_cache = None
+
         if caches_disabled_by_env():
             # A launcher comparing two revisions (bencher ab) needs samples from this
             # code: the caches are keyed by inputs, so they would answer for the other.
