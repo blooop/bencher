@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **A grid and a points sweep share sample-cache entries.** The per-sample cache key
+  is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
+  `np.float64(0.3)` where a `PointsSweep` or an optimizer gives `0.3`. The two texts
+  differ, so a points sweep over values that a grid had run missed the cache. The key
+  now hashes a numpy scalar (float, int, bool, string) as its Python twin. `1`, `1.0`
+  and `True` stay three keys, as before. A key of plain Python inputs does not change.
+  **One cache miss:** samples cached by a `FloatSweep` grid, or by any grid with a
+  numpy-typed input, run again one time, and their cached media move to the new key.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added

@@ -115,10 +115,9 @@ def test_sample_cache_is_keyed_on_real_inputs():
     assert TwoInputs.calls == []
 
 
-def test_a_float_sweep_grid_does_not_share_cache_entries_with_a_points_sweep():
-    # The grid gives the worker np.float64 and the cache keys on str() of each input,
-    # so np.float64(0.5) and 0.5 are different keys. Sharing them would re-key every
-    # existing grid cache; change this test only as a deliberate decision.
+def test_a_float_sweep_grid_shares_cache_entries_with_a_points_sweep():
+    # The grid gives the worker np.float64; the sample-cache key turns a numpy scalar
+    # into its Python twin, so np.float64(0.5) and 0.5 are one key.
     tag = f"points-{uuid.uuid4().hex}"
     TwoInputs.calls.clear()
     _cache_bench(tag, clear_sample_cache=True, repeats=1).plot_sweep(
@@ -127,10 +126,63 @@ def test_a_float_sweep_grid_does_not_share_cache_entries_with_a_points_sweep():
     assert [c[0] for c in TwoInputs.calls] == [0.0, 0.5, 1.0]
     assert type(TwoInputs.calls[1][0]) is np.float64
     TwoInputs.calls.clear()
-    _cache_bench(tag, repeats=1).plot_sweep(
-        "pts", input_vars=[bn.PointsSweep([{"a": 0.5}])], result_vars=["cost"]
+    res = _cache_bench(tag, repeats=1).plot_sweep(
+        "pts",
+        input_vars=[bn.PointsSweep([{"a": 0.5}, {"a": 1.0}, {"a": 0.25}])],
+        result_vars=["cost"],
     )
-    assert TwoInputs.calls == [(0.5, 0.0, "x")]
+    # Only the point that is not on the grid runs.
+    assert TwoInputs.calls == [(0.25, 0.0, "x")]
+    assert res.to_xarray()["cost"].values.ravel().tolist() == [5.0, 10.0, 2.5]
+
+
+class Level(IntEnum):
+    low = 1
+
+
+class Colour(Enum):
+    red = "r"
+    blue = "b"
+
+
+class AllKinds(bn.ParametrizedSweep):
+    f = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    i = bn.IntSweep(default=0, bounds=(0, 2))
+    flag = bn.BoolSweep()
+    colour = bn.EnumSweep(Colour)
+    mode = bn.StringSweep(["x", "y"])
+    out = bn.ResultFloat()
+
+    calls: ClassVar[list] = []
+
+    def benchmark(self):
+        AllKinds.calls.append((self.f, self.i, self.flag, self.colour, self.mode))
+        self.out = self.f + self.i
+
+
+def test_a_grid_of_every_sweep_kind_shares_cache_entries_with_a_points_sweep():
+    tag = f"points-{uuid.uuid4().hex}"
+
+    def run_cfg(**kwargs):
+        return bn.BenchRunCfg(auto_plot=False, cache_samples=True, run_tag=tag, **kwargs)
+
+    AllKinds.calls.clear()
+    AllKinds().to_bench(run_cfg(clear_sample_cache=True)).plot_sweep(
+        "grid",
+        input_vars=[AllKinds.param.f.with_samples(2), "i", "flag", "colour", "mode"],
+        result_vars=["out"],
+    )
+    assert len(AllKinds.calls) == 2 * 3 * 2 * 2 * 2
+    on_grid = [
+        {"f": 1.0, "i": 2, "flag": False, "colour": Colour.blue, "mode": "y"},
+        {"f": 0.0, "i": 1, "flag": True, "colour": Colour.red, "mode": "x"},
+    ]
+    off_grid = {"f": 0.5, "i": 1, "flag": True, "colour": Colour.red, "mode": "x"}
+    AllKinds.calls.clear()
+    AllKinds().to_bench(run_cfg()).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep([*on_grid, off_grid])], result_vars=["out"]
+    )
+    assert AllKinds.calls == [(0.5, 1, True, Colour.red, "x")]
 
 
 def test_numpy_scalars_give_the_same_label_and_cache_key():
@@ -158,14 +210,6 @@ def test_points_that_differ_get_different_labels(points):
     ps = bn.PointsSweep(points)
     labels = [str(v) for v in ps.values()]
     assert len(set(labels)) == len(points)
-
-
-class Level(IntEnum):
-    low = 1
-
-
-class Colour(Enum):
-    red = "r"
 
 
 def test_an_int_enum_and_an_int_of_the_same_value_get_different_labels():

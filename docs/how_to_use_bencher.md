@@ -118,11 +118,9 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
   The label lists the inputs sorted by name, so it does not depend on the key order of
   the dicts. The coordinates keep the key order of the first point.
 - The worker receives the real inputs. The sample cache is keyed on them, so two lists
-  share the points they have in common. A grid shares entries with a points sweep only
-  when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
-  `IntSweep`, `StringSweep` or `BoolSweep`. A `FloatSweep` grid from its bounds (or
-  `bn.sweep` with a numpy array) gives numpy floats, and those key apart, so the points
-  run again. `bencher compare` pairs points by their inputs and lists the others as left out.
+  share the points they have in common. A grid shares entries with a points sweep too:
+  the key hashes a numpy scalar (such as the `np.float64` that a `FloatSweep` grid gives)
+  as its Python twin, so a point on the grid comes from the cache. `bencher compare` pairs points by their inputs and lists the others as left out.
 - Every point has the same keys. Each key must be an input of the worker class, and must
   not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
   use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
