@@ -36,7 +36,7 @@ def test_guide_writes_utf8_to_a_non_utf8_stdout():
 def test_help_points_at_guide(capsys):
     with pytest.raises(SystemExit):
         render_main(["--help"])
-    assert "bencher guide" in capsys.readouterr().out
+    assert "bencher guide" in " ".join(capsys.readouterr().out.split())
 
 
 def test_module_docstring_points_at_guide():
