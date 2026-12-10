@@ -57,9 +57,9 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 2.495 at size=3, repeat=4) ``.
 - `bn.result_to_json(res, "result.json")` writes the metrics, claims and regressions of
-  one run. With `include_series=True` it writes the `*.summary.json` that the scorecard
-  (`bencher.scorecard.generate_scorecard`) renders into a health page for people; read
-  the JSON yourself.
+  one run; read the JSON yourself. For the health page that people read, write it with
+  `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`; the scorecard
+  (`bencher.scorecard.generate_scorecard(reports_dir)`) finds a summary only at that path.
 
 ## Rules for every benchmark
 
