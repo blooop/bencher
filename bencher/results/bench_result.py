@@ -173,7 +173,8 @@ class BenchResult(
         become repeats of one point, in row order; a point with fewer rows is padded
         with NaN. The result is a points sweep (one ``point`` dim, the inputs as
         coordinates), so ``bencher compare``, claims, ``result_to_json`` and the report
-        accept it. It does not fill the sample cache and does not join a history.
+        accept it. Compare pairs it with another points result by input values; against
+        a grid sweep each metric is "not comparable". It does not fill the sample cache and does not join a history.
 
         Args:
             df: one row per sample.
