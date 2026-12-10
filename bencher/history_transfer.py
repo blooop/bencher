@@ -20,7 +20,7 @@ import xarray as xr
 from diskcache import Cache
 
 from bencher.cache_management import CACHE_VERSION
-from bencher.history import HISTORY_FORMAT, incompatible_reason, shared_points_dims
+from bencher.history import HISTORY_FORMAT, _shared_points_dims, incompatible_reason
 from bencher.variables.results import RESULT_SPECS
 
 # A namespaced key is the tuple (namespace, key).
@@ -95,7 +95,7 @@ def _merge_record(left: dict, right: dict, max_time_events: int | None) -> dict:
         raise ValueError(f"history configuration conflict: {reason}")
     # A points dim may hold other points on each side: the outer merge joins them
     # by label, and compat="no_conflicts" refuses a label whose input values differ.
-    points_dims = shared_points_dims(left["dataset"], right["dataset"])
+    points_dims = _shared_points_dims(left["dataset"], right["dataset"])
     for name, coordinate in left["dataset"].coords.items():
         if (
             "over_time" not in coordinate.dims

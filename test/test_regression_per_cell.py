@@ -16,7 +16,7 @@ import pytest
 import xarray as xr
 
 import bencher as bn
-from bencher.change_stats import _t_quantile
+from bencher.change_stats import _t
 from bencher.regression import RegressionResult, detect_regressions
 from bencher.scorecard.discover import _by_variable
 from bencher.variables.results import OptDir, ResultFloat
@@ -226,7 +226,7 @@ def test_the_scorecard_shows_a_regressed_cell_over_a_clean_pooled_record():
     ],
 )
 def test_t_quantile_matches_the_table(p, df, expected):
-    assert _t_quantile(p, df) == pytest.approx(expected, abs=2e-3)
+    assert _t(p, df) == pytest.approx(expected, abs=2e-3)
 
 
 # --- end to end: regression_fail fails a run for one cell ---------------------
@@ -356,7 +356,7 @@ def test_one_sample_before_uses_the_spread_of_the_current_samples():
     interval = _welch_interval(before, after, 0.05)
     assert interval is not None
     diff, low, high = interval
-    half = _t_quantile(0.975, 2) * np.sqrt(1.0 * (1.0 / 3 + 1.0))  # df = 3 - 1
+    half = _t(0.975, 2) * np.sqrt(1.0 * (1.0 / 3 + 1.0))  # df = 3 - 1
     assert diff == pytest.approx(2.0)
     assert (low, high) == pytest.approx((2.0 - half, 2.0 + half))
     assert half == pytest.approx(4.303 * np.sqrt(4.0 / 3.0), rel=1e-3)
@@ -437,7 +437,7 @@ def test_a_cell_whose_interval_holds_no_bad_move_runs_no_check(monkeypatch, meth
     # A cell counts only when its interval lies on the bad side, so a check on a cell
     # whose interval does not is wasted work: the adaptive check costs about 3 ms a
     # cell, 30 s on a 100 x 100 grid. Only the moved cell runs its checks.
-    import bencher.regression as regression
+    from bencher import regression
 
     calls = []
     real = regression._run_check
@@ -451,3 +451,32 @@ def test_a_cell_whose_interval_holds_no_bad_move_runs_no_check(monkeypatch, meth
     report = _detect(_grid(shift=0.30, sigma=0.001), method, **thresholds)
     assert [r.cell for r in report.results if r.cell is not None] == [{"obj": "mug", "speed": 2.0}]
     assert calls.count(method) <= 2  # the pooled mean and the moved cell, of 20 cells
+
+
+# Values of the old stdlib t quantile of change_stats (a closed form for integer df,
+# a Cornish-Fisher series above 300 df), before it gave way to evidence_stats.t_ppf.
+_OLD_T_QUANTILES = [
+    (0.975, 1, 12.706204736174696),
+    (0.975, 2, 4.302652729749458),
+    (0.975, 9, 2.2621571627982044),
+    (0.995, 29, 2.7563859036705955),
+    (0.9999375, 4, 14.688754819918373),
+    (0.9999375, 299, 3.887110035816139),
+]
+
+
+@pytest.mark.parametrize(("p", "df", "old"), _OLD_T_QUANTILES)
+def test_every_cell_interval_uses_the_one_t_quantile(p, df, old):
+    # One t quantile for the package: the cell intervals read evidence_stats.t_ppf,
+    # which gives the old values at integer df, and an exact value above 300 df.
+    from bencher import change_stats
+    from bencher.evidence_stats import t_ppf
+
+    assert not hasattr(change_stats, "_t_quantile")
+    assert t_ppf(p, df) == pytest.approx(old, rel=1e-9)
+    values = np.array([1.0, 2.0, 4.0] * 200)  # 600 samples: 599 df, past the old series
+    interval = change_stats._mean_interval(values, 0.05)
+    assert interval is not None
+    mean, low, _ = interval
+    half = t_ppf(0.975, 599) * values.std(ddof=1) / np.sqrt(600)
+    assert mean - low == pytest.approx(half, rel=1e-12)

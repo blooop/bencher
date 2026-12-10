@@ -16,6 +16,7 @@ import xarray as xr
 import bencher as bn
 from bencher.evidence import evidence_markdown, unpaired_warnings
 from bencher.report_export import compare_results, result_to_dict
+from bencher.variables.inputs import _point_keys
 from bencher.variables.sweep_base import hash_sha1
 
 
@@ -191,7 +192,7 @@ def test_the_label_and_sweep_hash_do_not_depend_on_the_key_order_of_the_first_po
     assert [str(v) for v in ba.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
     assert [str(v) for v in ab.values()] == [str(v) for v in ba.values()]
     assert ab.hash_persistent() == ba.hash_persistent()
-    assert ba.point_keys() == ["b", "a"]
+    assert _point_keys(ba) == ["b", "a"]
     assert list(ba.values()[0].inputs) == ["b", "a"]
 
 
