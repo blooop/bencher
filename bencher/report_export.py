@@ -170,12 +170,20 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     return precision
 
 
+def _sig(value: float, digits: int) -> str:
+    """*value* to *digits* significant digits, without an exponent (250, not 2.5e+02)."""
+    return np.format_float_positional(
+        value, precision=digits, unique=False, fractional=False, trim="-"
+    )
+
+
 def _precision_line(variable: str, precision: dict, units: str | None = None) -> str:
     """One line that says what the design can tell from noise in one cell."""
     n_low, n_high = precision["n_per_cell"], precision["n_per_cell_max"]
     n_text = f"{n_low}" if n_low == n_high else f"{n_low} to {n_high}"
     plural = "" if n_high == 1 else "s"
-    lead = f"{variable}: {n_text} sample{plural} per cell, {precision['cells']} cells"
+    cells = f"{precision['cells']} cell" + ("" if precision["cells"] == 1 else "s")
+    lead = f"{variable}: {n_text} sample{plural} per cell, {cells}"
     worst = precision["worst_cell"]
     if worst is None:
         return (
@@ -183,18 +191,18 @@ def _precision_line(variable: str, precision: dict, units: str | None = None) ->
             "so a change in one cell cannot be judged"
         )
     if precision["median_ci_half_width_percent"] is not None:
-        typical = f"±{precision['median_ci_half_width_percent']:.2g}%"
-        worst_text = f"±{worst['ci_half_width_percent']:.2g}%"
+        typical = f"±{_sig(precision['median_ci_half_width_percent'], 2)}%"
+        worst_text = f"±{_sig(worst['ci_half_width_percent'], 2)}%"
     else:
         unit = f" {units}" if units else ""
-        typical = f"±{precision['median_ci_half_width']:.3g}{unit}"
-        worst_text = f"±{worst['ci_half_width']:.3g}{unit}"
+        typical = f"±{_sig(precision['median_ci_half_width'], 3)}{unit}"
+        worst_text = f"±{_sig(worst['ci_half_width'], 3)}{unit}"
     where = ", ".join(f"{k}={v}" for k, v in worst["inputs"].items())
     line = (
         f"{lead}; a change under about {typical} in one cell cannot be told from repeat noise "
         f"(worst cell {worst_text}"
         + (f" at {where}" if where else "")
-        + f"; 95% Welch t interval, Bonferroni over {precision['cells']} cells; "
+        + f"; 95% Welch t interval, Bonferroni over {cells}; "
         "repeat noise only, an offset between runs adds to this)"
     )
     if skipped := precision["cells_not_judged"]:

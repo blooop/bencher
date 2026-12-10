@@ -436,3 +436,25 @@ def test_precision_of_a_zero_mean_metric_is_in_its_units():
     assert "1 to 4 samples per cell" in line
     assert f"±{precision['median_ci_half_width']:.3g} m" in line
     assert "1 cell with fewer than 2 samples is not judged" in line
+
+
+def _cells(values) -> xr.DataArray:
+    values = np.asarray(values, dtype=float)
+    return xr.DataArray(values, dims=("x", "repeat"), coords={"x": np.arange(len(values)) * 1.0})
+
+
+def test_precision_line_has_no_exponent():
+    """A half-width of 250% or 31000 ns reads as a plain number, not 2.5e+02."""
+    line = _precision_line("y", _metric_precision(_cells([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]])))
+    assert "e+" not in line, line
+    assert "±250%" in line, line
+    big = _metric_precision(_cells([[-10000.0, 20000.0, 5000.0], [-10000.0, 20000.0, 5000.0]]))
+    line = _precision_line("y", big, "ns")
+    assert "e+" not in line, line
+
+
+def test_precision_line_of_one_cell_says_cell():
+    line = _precision_line("y", _metric_precision(_cells([[9.0, 10.0, 11.0]])))
+    assert "1 cell;" in line, line
+    assert "Bonferroni over 1 cell;" in line, line
+    assert "1 cells" not in line, line
