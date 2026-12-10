@@ -298,3 +298,24 @@ def _ab(shift: float):
 def test_compare_keeps_one_metric_per_variable_when_a_cell_regresses():
     cmp = bn.compare_results(_ab(0.0), _ab(1.0))
     assert [m["variable"] for m in cmp["metrics"]] == ["cost"]
+
+
+# --- direction, young baseline, report subtitle, one-sided noise estimate ------
+
+
+def test_maximize_reports_a_drop_in_one_cell():
+    def detect(shift):
+        return detect_regressions(
+            _grid(shift=shift), _Cfg([_cost(OptDir.maximize)]), _RunCfg("percentage")
+        )
+
+    assert [r.cell for r in detect(-0.30).results if r.cell] == [{"obj": "mug", "speed": 2.0}]
+    assert [r.cell for r in detect(0.30).results if r.cell] == []
+
+
+@pytest.mark.parametrize("shift", [0.30, -0.30])
+def test_direction_none_reports_a_move_either_way_in_one_cell(shift):
+    report = detect_regressions(
+        _grid(shift=shift), _Cfg([_cost(OptDir.none)]), _RunCfg("percentage")
+    )
+    assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
