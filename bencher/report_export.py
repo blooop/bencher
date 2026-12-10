@@ -36,7 +36,7 @@ from bencher.change_stats import (
     _NOT_JUDGED,
     IMPROVED,
     REGRESSED,
-    cell_changes,
+    _cell_changes,
     change_between,
     not_comparable,
 )
@@ -235,7 +235,7 @@ def _cells(
     run_cfg: BenchRunCfg,
     regressed_cells: list[dict],
 ) -> list[dict]:
-    """The metric's ``cells``: :func:`cell_changes`, with the regressed cells from detection.
+    """The metric's ``cells``: ``_cell_changes``, with the regressed cells from detection.
 
     Regression detection decides which cells regressed (it runs the metric's own
     method). A cell it did not flag never reads ``regressed`` here, so the cells
@@ -243,7 +243,7 @@ def _cells(
     """
     if reg.variable not in base_ds or reg.variable not in cand_ds:
         return []
-    cells = cell_changes(
+    cells = _cell_changes(
         base_ds[reg.variable], cand_ds[reg.variable], reg.direction, _margin(reg, run_cfg)
     )
     for cell in cells:
@@ -308,10 +308,12 @@ def compare_results(
         ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
         or any cell of the grid did (regression detection checks each cell); else
         ``improved`` when the mean or any cell improved; else ``unchanged``.
-        ``regressed`` is ``verdict == "regressed"``. ``cells`` has one
-        :func:`~bencher.change_stats.cell_changes` record for each input cell both
-        sides swept (empty with no swept input), and ``cells_total``,
-        ``cells_regressed``, ``cells_improved`` and ``cells_not_judged`` count them.
+        ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
+        each input cell both sides swept (empty with fewer than 2 cells): ``inputs``,
+        ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
+        ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, and ``verdict``.
+        ``cells_total``, ``cells_regressed``, ``cells_improved`` and
+        ``cells_not_judged`` count them.
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
         names of the scalar metrics that only one side declares.

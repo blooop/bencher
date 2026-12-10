@@ -1328,7 +1328,7 @@ def _worst_cell_line(metric: dict) -> str | None:
     """The cell that moved most in the bad direction, with its CI, n and verdict.
 
     The CI is the one behind the cell's verdict (see
-    :func:`~bencher.change_stats.cell_changes`), in percent of the baseline mean.
+    ``bencher.change_stats._cell_changes``), in percent of the baseline mean.
     """
     judged = [c for c in metric.get("cells", []) if c["ci_low"] is not None]
     if not judged:

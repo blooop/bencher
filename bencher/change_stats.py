@@ -31,7 +31,7 @@ with a fixed seed, so the same data give the same record every time.
 * ``"not comparable"`` -- the sides swept different inputs or share no input point;
   ``reason`` says which.
 
-:func:`cell_changes` gives each shared input cell its own record: the change of the
+``_cell_changes`` gives each shared input cell its own record: the change of the
 cell mean with a t interval at the family-wise level that regression detection uses
 for the cells (``1 - 0.05/m`` over the ``m`` cells, Bonferroni), and the cell's
 verdict by the same rule. So the interval a reader sees is the one behind the
@@ -386,7 +386,7 @@ def _cell_verdict(
     return INCREASED if rose else DECREASED
 
 
-def cell_changes(
+def _cell_changes(
     base: xr.DataArray, cand: xr.DataArray, direction: str, margin_percent: float
 ) -> list[dict]:
     """One record for each input cell both sides swept: the change, its interval and n.

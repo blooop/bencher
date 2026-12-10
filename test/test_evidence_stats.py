@@ -22,7 +22,7 @@ from bencher.change_stats import (
     NO_SIGNIFICANT_CHANGE,
     NOT_COMPARABLE,
     TOO_FEW_SAMPLES,
-    cell_changes,
+    _cell_changes,
     change_between,
     paired_change,
     unpaired_change,
@@ -608,7 +608,7 @@ def test_the_radar_front_matter_keeps_the_curves_readable_in_dark_mode():
     assert re.search(r"^  graticule polygon$", body, re.MULTILINE)
 
 
-# --- cell_changes: one record per shared input cell ---------------------------------
+# --- _cell_changes: one record per shared input cell ---------------------------------
 
 
 def _cells_da(values, xs=(0, 1, 2)) -> xr.DataArray:
@@ -623,7 +623,7 @@ _STEADY = [[10.0, 10.1, 9.9]] * 3
 
 def test_cell_changes_flags_the_cell_that_moved():
     cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
-    cells = cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
     assert [c["verdict"] for c in cells] == ["unchanged", "regressed", "unchanged"]
     moved = cells[1]
     assert moved["inputs"] == {"x": 1}
@@ -635,15 +635,15 @@ def test_cell_changes_flags_the_cell_that_moved():
 
 def test_cell_changes_mirrors_for_maximize_and_no_direction():
     cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
-    up = cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)
+    up = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)
     assert up[1]["verdict"] == "improved"
-    free = cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)
+    free = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)
     assert free[1]["verdict"] == "increased"
 
 
 def test_a_move_inside_the_margin_is_unchanged():
     cand = [[10.0, 10.1, 9.9], [10.8, 10.81, 10.79], [10.0, 10.1, 9.9]]
-    cells = cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
     assert cells[1]["verdict"] == "unchanged"
     assert cells[1]["ci_low"] > 0  # clear of 0, but inside the ±10% margin
 
@@ -651,15 +651,15 @@ def test_a_move_inside_the_margin_is_unchanged():
 def test_cell_changes_keeps_shared_cells_only():
     base = _cells_da(_STEADY, xs=(0, 1, 2))
     cand = _cells_da(_STEADY, xs=(1, 2, 3))
-    assert [c["inputs"]["x"] for c in cell_changes(base, cand, "minimize", 10.0)] == [1, 2]
+    assert [c["inputs"]["x"] for c in _cell_changes(base, cand, "minimize", 10.0)] == [1, 2]
 
 
 def test_one_sample_on_each_side_is_not_judged():
-    cells = cell_changes(_cells_da([[10.0]] * 3), _cells_da([[13.0]] * 3), "minimize", 10.0)
+    cells = _cell_changes(_cells_da([[10.0]] * 3), _cells_da([[13.0]] * 3), "minimize", 10.0)
     assert {c["verdict"] for c in cells} == {"not judged"}
     assert all(c["ci_low"] is None for c in cells)
 
 
 def test_no_swept_input_gives_no_cells():
     base = xr.DataArray([10.0, 10.1], dims=("repeat",))
-    assert cell_changes(base, base + 2, "minimize", 10.0) == []
+    assert _cell_changes(base, base + 2, "minimize", 10.0) == []
