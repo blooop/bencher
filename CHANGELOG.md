@@ -5,6 +5,75 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
+  when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+- **Regression detection checks each cell of the input grid**, as well as the grid mean.
+  A large move in one cell barely moves the mean.
+- The word **"changed, size not clear"**: the interval of a cell clears 0 on the bad
+  side, but its mean does not clear the margin. The summary lists the cell, and
+  `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
+  not a regression and never fails a run.
+- **`bencher compare` and `bencher ab` judge each cell of the input grid.** Each metric
+  gets `cells` (one record per cell: `inputs`, `n_baseline`, `n_candidate`,
+  `baseline_mean`, `mean_diff`, `change_percent`, `ci_low`, `ci_high`, `ci_level`,
+  `noise`, `verdict`) and the counts `cells_total`, `cells_regressed`, `cells_improved`,
+  `cells_size_unclear` and `cells_not_judged`. `summary` gets the key
+  `changed, size not clear`.
+- `evidence.md` has a line for the worst cell of each metric, with its interval.
+- **`bn.PointsSweep(points)`** sweeps a list of points that you choose (one dict of
+  inputs per point), not a grid. It is one dimension, `point`; each input is a
+  coordinate along it. The worker and the sample cache get the real inputs. A cell of a
+  points sweep is written as its label (`inflation=0.3, speed=0.5`). Units come from the
+  worker's inputs; there is no `units=` argument.
+- `over_time` histories take points sweeps. A run with a changed points list joins the
+  same history; a point that a run did not measure is empty (NaN) in that run.
+  Regression detection takes the mean over the points that every run measured, and
+  judges each point on the runs that hold it.
+- `bencher compare` of two points results uses the points that both sides measured and
+  lists the others in `unpaired.points`. With no shared point, or a grid on one side and
+  a points list on the other, the metric's `verdict` is `not comparable`, with a
+  `reason`; `summary` and the first line of `evidence.md` count it.
+- **`bn.BenchResult.from_dataframe(df, input_vars, result_vars)`** makes a result from
+  samples measured outside bencher. Rows with equal inputs are repeats of one point.
+  `bencher compare`, claims and the report accept it. It compares with a points sweep,
+  not with a grid sweep.
+
+### Changed
+- `bencher --help` lists every command, `guide`, `ab` and `compare` included.
+- The API docs no longer list private names (names that start with `_`).
+- `RegressionReport.results` gets one more record for each cell that regressed or
+  changed by a size that is not clear, with `cell` set to its inputs.
+  `regressed_variables` includes the regressed cell records.
+- `regression_fail=True` fails the run when one cell regresses, even when the grid mean
+  does not.
+- The summary names a regressed cell: `cost @ obj=mug, speed=2: +14.72% change (...)`.
+- A cell counts only when its move clears the cell's noise, at a Bonferroni level over
+  the cells. The noise is the larger of the repeat noise and the noise between runs once
+  3 or more earlier runs hold the cell. With fewer runs, the cell's `details` say
+  "repeat noise only", and an offset between runs can then alarm. A cell with one
+  sample on each side is not judged; the grid-mean record's `details` give the count.
+- Every cell label has one format: `name=value`, numbers to 6 significant digits
+  (`speed=2`), strings with no quotes.
+- The scorecard keeps one record per variable: the first that regressed, so a regressed
+  cell shows under a clean grid mean.
+- A metric's `verdict` is `regressed` when its grid mean or any cell regressed; else
+  `changed, size not clear`; else `improved` when the mean or any cell improved; else
+  `unchanged`. `regressed` is `verdict == "regressed"`.
+- The first line of `evidence.md` counts metrics and cells apart and names the margin:
+  `**bencher A/B:** metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 20
+  regressed; margin ±10% — baseline ... → candidate ...`.
+- A compare has one run on each side, so a cell's interval uses the repeat noise only,
+  and the cell says so (`noise: "repeat noise only"`).
+- The per-category table in `evidence.md` says that its 95% interval is for one row
+  alone. The `--report` page says that it runs its own tests, so a verdict there can
+  differ from `--json`.
+
+### Fixed
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added
