@@ -615,3 +615,12 @@ def test_a_cell_only_the_candidate_holds_is_listed_as_not_judged():
     # m counts the 4 cells with a candidate sample, and each cell's interval uses it.
     assert [c["ci_level"] for c in metric["cells"]] == pytest.approx([1 - 0.05 / 4] * 4)
     assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [{"obj": "b"}]
+
+
+def test_a_size_one_input_on_one_side_keeps_the_regressed_cell():
+    inputs = (["obj", "mode"], ["obj"])
+    base, cand = _pair_sides(_B_UP, "size1", inputs=inputs, metrics=("cost",))
+    metric = bn.compare_results(base, cand)["metrics"][0]
+    assert metric["verdict"] == "regressed"
+    assert metric["cells_regressed"] == 1
+    assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [{"obj": "b"}]

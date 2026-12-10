@@ -247,7 +247,8 @@ def _cells(
         base_ds[reg.variable], cand_ds[reg.variable], reg.direction, _margin(reg, run_cfg)
     )
     for cell in cells:
-        if cell["inputs"] in regressed_cells:
+        # Detection keeps an input that one side swept at one value; the cell drops it.
+        if any(all(r.get(k) == v for k, v in cell["inputs"].items()) for r in regressed_cells):
             cell["verdict"] = REGRESSED
         elif cell["verdict"] == REGRESSED:
             cell["verdict"] = "unchanged"
@@ -309,7 +310,8 @@ def compare_results(
         or any cell of the grid did (regression detection checks each cell); else
         ``improved`` when the mean or any cell improved; else ``unchanged``.
         ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
-        each input cell both sides swept (empty with fewer than 2 cells): ``inputs``,
+        each input cell with a candidate sample (a cell the baseline lacks is
+        ``not judged``; empty with fewer than 2 cells): ``inputs``,
         ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
         ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, and ``verdict``.
         ``cells_total``, ``cells_regressed``, ``cells_improved`` and
