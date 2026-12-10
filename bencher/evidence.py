@@ -1305,7 +1305,7 @@ def _summary(comparison: dict) -> str:
     metrics = comparison["metrics"]
     regressed = f"{counts['regressed']} regressed"
     # Each metric judges each cell, so with two metrics a cell gives two cell results.
-    unit = "cells" if sum(bool(m.get("cells_total")) for m in metrics) < 2 else "cell results"
+    unit = "cell results" if sum(bool(m.get("cells_total")) for m in metrics) > 1 else "cells"
     if total := sum(m.get("cells_total", 0) for m in metrics):
         cells = sum(m.get("cells_regressed", 0) for m in metrics)
         regressed += f" ({cells} of {total} {unit})"

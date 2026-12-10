@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import re
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -505,8 +506,8 @@ class Table(bn.ParametrizedSweep):
     side = bn.IntSweep(default=0, bounds=(0, 1))
     cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
 
-    VALUES: dict = {}
-    _next: dict = {}
+    VALUES: ClassVar[dict] = {}
+    _next: ClassVar[dict] = {}
 
     def benchmark(self):
         key = (self.side, self.obj)
@@ -559,8 +560,8 @@ class Pair(bn.ParametrizedSweep):
     cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
     wait = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
 
-    VALUES: dict = {}
-    _next: dict = {}
+    VALUES: ClassVar[dict] = {}
+    _next: ClassVar[dict] = {}
 
     def benchmark(self):
         key = (self.side, self.obj)
