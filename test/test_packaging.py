@@ -123,11 +123,13 @@ def light_venv_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return venv
 
 
-def _run(venv: Path, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run(
+    venv: Path, args: list[str], cwd: Path, no_show: str = "1"
+) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
         "PATH": f"{venv / 'bin'}{os.pathsep}{os.environ['PATH']}",
-        "BENCHER_NO_SHOW": "1",
+        "BENCHER_NO_SHOW": no_show,
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     env.pop("PYTHONPATH", None)
@@ -215,3 +217,42 @@ def test_ab_and_compare_work_and_a_heavy_feature_gives_the_full_hint(
     proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], repo)
     assert proc.returncode == 0, proc.stderr
     assert FULL_INSTALL_COMMAND in proc.stdout, proc.stdout
+
+
+@wheel_only
+def test_a_plain_run_warns_before_the_sweep_that_showing_needs_the_full_install(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """bn.run shows the report by default, and showing needs panel."""
+    bench = textwrap.dedent(
+        """
+        import sys
+
+        import bencher as bn
+
+
+        class Cfg(bn.ParametrizedSweep):
+            x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+            y = bn.ResultFloat()
+
+            def benchmark(self):
+                print("SAMPLE", file=sys.stderr, flush=True)
+                self.y = self.x
+
+
+        def example(run_cfg=None):
+            bench = bn.Bench("light", Cfg(), run_cfg=run_cfg)
+            bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+            return bench
+
+
+        bn.run(example)
+        """
+    )
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", bench], tmp_path, no_show="")
+    warning = proc.stderr.find(f"report needs `{FULL_INSTALL_COMMAND}`")
+    assert -1 < warning < proc.stderr.index("SAMPLE"), proc.stderr
+    assert "show=False" in proc.stderr[warning:], proc.stderr
+    # The warning says the run stops after the sweep, and it does.
+    assert proc.returncode != 0
+    assert "FullInstallRequiredError" in proc.stderr, proc.stderr
