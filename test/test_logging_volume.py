@@ -19,7 +19,7 @@ class _Noisy(bn.ParametrizedSweep):
         self.y = self.x * 2.0
 
 
-def _info_records(caplog, samples: int, cache_samples: bool) -> list[logging.LogRecord]:
+def _run(caplog, samples: int, cache_samples: bool) -> tuple[list[logging.LogRecord], int]:
     caplog.clear()
     bench = bn.Bench(f"log_volume_{samples}_{cache_samples}", _Noisy())
     run_cfg = bn.BenchRunCfg(repeats=2, auto_plot=False, cache_samples=cache_samples)
@@ -29,20 +29,22 @@ def _info_records(caplog, samples: int, cache_samples: bool) -> list[logging.Log
             result_vars=["y"],
             run_cfg=run_cfg,
         )
-    return [r for r in caplog.records if r.levelno == logging.INFO]
+    info = [r for r in caplog.records if r.levelno == logging.INFO]
+    return info, bench.sample_cache.worker_cache_call_count
 
 
 def test_sweep_log_lines_do_not_scale_with_samples(caplog):
-    few = _info_records(caplog, samples=5, cache_samples=False)
-    many = _info_records(caplog, samples=50, cache_samples=False)
+    few, _ = _run(caplog, samples=5, cache_samples=False)
+    many, _ = _run(caplog, samples=50, cache_samples=False)
     assert len(many) == len(few), [r.getMessage() for r in many]
 
 
 def test_cache_hits_do_not_scale_with_samples(caplog):
     for samples in (5, 50):
-        _info_records(caplog, samples=samples, cache_samples=True)  # fill the cache
-    few = _info_records(caplog, samples=5, cache_samples=True)
-    many = _info_records(caplog, samples=50, cache_samples=True)
+        _run(caplog, samples=samples, cache_samples=True)  # fill the cache
+    few, few_hits = _run(caplog, samples=5, cache_samples=True)
+    many, many_hits = _run(caplog, samples=50, cache_samples=True)
+    assert (few_hits, many_hits) == (5 * 2, 50 * 2)
     assert len(many) == len(few), [r.getMessage() for r in many]
 
 
