@@ -57,8 +57,11 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   regressed. Each metric has a line for its worst cell, with the change, its interval
   (corrected for the number of cells) and the samples on each side:
   `worst cell: obj=mug, speed=2 +15.2%, 99.75% CI [+12.9%, +17.4%], n=20/20 → regressed (1 of 20 cells regressed)`
-- The margin is `regression_percentage` (default 10%). A change wholly inside the margin
-  counts as unchanged. Set the margin to the smallest change that matters to you.
+- The margin is `regression_percentage` (default 10%). A cell whose mean moves by less
+  than the margin counts as unchanged. The interval treats the samples of each run as
+  independent, so it cannot tell a real change from an offset between the two runs
+  (warm-up, machine load): only the margin absorbs that offset. Set the margin to the
+  smallest change that matters to you, and keep it well above the run-to-run offset.
 - A claim on a result variable states what must be true, judged on the worst sample:
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
