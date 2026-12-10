@@ -526,6 +526,10 @@ def _point_value(key: str, value: Any) -> Any:
     return value
 
 
+# The default name of the dim of a points sweep.
+POINTS_DIM = "point"
+
+
 class SweepPoint(str):
     """One point of a :class:`PointsSweep`.
 
@@ -541,6 +545,8 @@ class SweepPoint(str):
 
     def __new__(cls, inputs: Mapping[str, Any]) -> Self:
         clean = {str(k): _point_value(str(k), v) for k, v in inputs.items()}
+        # repr keeps the label exact and unique: every digit of a float, and quotes on
+        # a string, so "1" and 1 are two points. A cell label shows this text as is.
         label = ", ".join(
             f"{k}={type(v).__name__}.{v.name}" if isinstance(v, Enum) else f"{k}={v!r}"
             for k, v in sorted(clean.items())
@@ -591,7 +597,7 @@ class PointsSweep(SweepSelector):
         self,
         points: Sequence[Mapping[str, Any]],
         *,
-        name: str = "point",
+        name: str = POINTS_DIM,
         units: str = "ul",
         **params: Any,
     ) -> None:

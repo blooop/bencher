@@ -13,6 +13,8 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from bencher.variables.inputs import POINTS_DIM
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -42,8 +44,17 @@ def _value_text(value: object) -> str:
 
 
 def _cell_label(cell: Mapping[str, object]) -> str:
-    """An input cell as text: ``object=mug, speed=1.5``. The one formatter for a cell."""
-    return ", ".join(f"{k}={_value_text(v)}" for k, v in cell.items())
+    """An input cell as text: ``object=mug, speed=1.5``. The one formatter for a cell.
+
+    A point of a points sweep is already ``key=value`` text (its label, with quotes on
+    a string so ``"1"`` and ``1`` stay two points), so it is written without the name
+    of its dim: ``a=0.3, obj='mug'``, not ``point=a=0.3, obj='mug'``.
+    """
+    parts = []
+    for k, v in cell.items():
+        text = _value_text(v)
+        parts.append(text if k == POINTS_DIM and "=" in text else f"{k}={text}")
+    return ", ".join(parts)
 
 
 def _finite_value(value: object) -> float | None:
