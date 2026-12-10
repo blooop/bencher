@@ -48,9 +48,15 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
   working tree, and writes `evidence.md` and `comparison.json`. The first line of
   `evidence.md` is the verdict:
-  ``**bencher A/B:** 1 improved, 0 regressed, 0 unchanged — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
+  ``**bencher A/B:** 0 improved, 1 regressed (1 of 20 cells), 0 unchanged, margin ±10% — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
+- The verdict is per cell of the input grid: one regressed cell makes the metric
+  regressed. Each metric has a line for its worst cell, with the change, its interval
+  (corrected for the number of cells) and the samples on each side:
+  `worst cell: obj=mug, speed=2 +15.2%, 99.75% CI [+12.9%, +17.4%], n=20/20 → regressed (1 of 20 cells regressed)`
+- The margin is `regression_percentage` (default 10%). A change wholly inside the margin
+  counts as unchanged. Set the margin to the smallest change that matters to you.
 - A claim on a result variable states what must be true, judged on the worst sample:
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 2.495 at size=3, repeat=4) ``.
