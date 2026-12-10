@@ -321,6 +321,30 @@ def gen_image_path(image_name: str = "img", filetype: str = ".png") -> str:
     return gen_path(image_name, "img", filetype)
 
 
+# Measured against rerun-sdk 0.40, 0.41 and 0.42: an application ID made of these
+# characters, at most this long, reaches the recording unchanged.
+RERUN_APPLICATION_ID_MAX_LEN = 180
+_RERUN_APPLICATION_ID_DISALLOWED = re.compile(r"[^A-Za-z0-9_\-:\[\] ]")
+
+
+def rerun_application_id(name: str) -> str:
+    """Return *name* as an application ID that rerun keeps as it is.
+
+    rerun (0.37 and later) treats an application ID as an entry name. When an ID has
+    any other character, rerun renames it with a hash suffix and logs a migration
+    warning: ``"bencher/MyBench" -> "bencher-MyBench17b8"``. A test that ran every
+    printable ASCII character against rerun-sdk 0.40, 0.41 and 0.42 found that rerun
+    keeps these characters: ASCII letters, digits, ``_``, ``-``, ``:``, ``[``, ``]`` and
+    space. It also keeps an ID of up to 180 characters.
+
+    This function changes every other character to ``-`` and cuts the ID to 180
+    characters. The result is stable and has no hash. An empty name gives ``"bencher"``,
+    because rerun does not accept an empty ID.
+    """
+    app_id = _RERUN_APPLICATION_ID_DISALLOWED.sub("-", name)[:RERUN_APPLICATION_ID_MAX_LEN]
+    return app_id or "bencher"
+
+
 def gen_rerun_data_path(rrd_name: str = "rrd", filetype: str = ".rrd") -> str:
     """Generate a unique path for a rerun data file in the cache directory.
 
