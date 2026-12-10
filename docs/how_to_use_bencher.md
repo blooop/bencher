@@ -1118,8 +1118,9 @@ bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candi
 - The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
   imported tables pair by their inputs in `bencher compare`.
 - A result name given as a string becomes a `ResultFloat` with no direction.
-- A missing column, a table with no rows, an empty input value or a result column that is
-  not numeric raises `ValueError` with the column name.
+- A missing column, a table with no rows, an empty input value, a result column that is
+  not numeric, a column named `point`, `repeat` or `over_time`, or a column that is both an
+  input and a result raises `ValueError` with the column name.
 - The result does not fill the sample cache and does not join a history.
 - The other way: `res.to_pandas()` gives one row per sample, with the inputs as columns.
 

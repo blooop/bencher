@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from bencher.results.bench_result import BenchResult
 
 
+_RESERVED_NAMES = ("point", "repeat", "over_time")
+
+
 def _result_var(rv: str | param.Parameter) -> param.Parameter:
     if isinstance(rv, str):
         out = ResultFloat()
@@ -35,8 +38,12 @@ def _check_columns(df: pd.DataFrame, input_names: list[str], result_names: list[
     import pandas as pd
 
     for col in [*input_names, *result_names]:
+        if col in _RESERVED_NAMES:
+            raise ValueError(f"Column '{col}' has the name of a bencher dim; rename it")
         if col not in df.columns:
             raise ValueError(f"The table has no column '{col}'")
+    for col in set(input_names) & set(result_names):
+        raise ValueError(f"Column '{col}' is both an input and a result")
     if len(df) == 0:
         raise ValueError("The table has no rows")
     for col in input_names:

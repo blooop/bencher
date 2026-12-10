@@ -167,3 +167,19 @@ def test_the_result_units_reach_the_dataset_as_in_a_real_sweep():
     da = _import(_table(n=2)).to_xarray()["time"]
     assert da.attrs["units"] == "s"
     assert da.attrs["long_name"] == "time"
+
+
+@pytest.mark.parametrize(
+    ("input_vars", "result_vars", "match"),
+    [
+        (["repeat"], ["time"], "repeat"),  # to_pandas() raised: repeat was dim and coord
+        (["over_time"], ["time"], "over_time"),
+        (["inflation"], ["inflation"], "inflation"),  # was a RuntimeError on dims
+        (["inflation"], ["repeat"], "repeat"),
+    ],
+)
+def test_a_column_name_that_clashes_raises_and_names_it(input_vars, result_vars, match):
+    df = pd.DataFrame({"inflation": [0.1, 0.2], "repeat": [1, 2], "over_time": [1, 2]})
+    df["time"] = [1.0, 2.0]
+    with pytest.raises(ValueError, match=match):
+        bn.BenchResult.from_dataframe(df, input_vars=input_vars, result_vars=result_vars)

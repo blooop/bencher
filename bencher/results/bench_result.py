@@ -178,8 +178,10 @@ class BenchResult(
             title: the title of the result; defaults to ``bench_name``.
 
         Raises:
-            ValueError: a missing column, no rows, an empty input value, or a result
-                column that is not numeric. The message names the column.
+            ValueError: a missing column, no rows, an empty input value, a result
+                column that is not numeric, a column named ``point``, ``repeat`` or
+                ``over_time``, or a column that is both an input and a result. The
+                message names the column.
         """
         from bencher.results.points_result import points_result
 
