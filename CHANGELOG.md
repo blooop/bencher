@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists the others in `unpaired.points`. With no shared point, or a grid on one side and
   a points list on the other, the metric's `verdict` is `not comparable`, with a
   `reason`; `summary` and the first line of `evidence.md` count it.
+- **`bn.BenchResult.from_dataframe(df, input_vars, result_vars)`** makes a result from
+  samples measured outside bencher. Rows with equal inputs are repeats of one point.
+  `bencher compare`, claims and the report accept it. It compares with a points sweep,
+  not with a grid sweep.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
