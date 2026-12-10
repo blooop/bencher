@@ -1730,6 +1730,8 @@ def _check_cells(
             with np.errstate(all="ignore"), warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
                 time_means = np.nanmean(hist_runs, axis=1)
+            # A run that did not measure the cell is no part of its history.
+            time_means = time_means[np.isfinite(time_means)]
         else:
             time_means = None
         moves: dict[str, _CellMove | None] = {}
@@ -1994,9 +1996,11 @@ def detect_regressions(
 
         # Each cell of the grid as well as the grid mean: a move in one cell barely
         # moves the mean. Only cells that regressed are listed, so a clean report
-        # keeps its length.
+        # keeps its length. Each cell has its own history: a point that one earlier
+        # run left out is judged on the runs that hold it, so the cells get the whole
+        # variable, not the points of every run that the pooled mean needs.
         cell_results, not_judged = _check_cells(
-            da,
+            dataset[var_name],
             checks,
             var_name=var_name,
             direction=direction,

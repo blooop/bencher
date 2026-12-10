@@ -124,3 +124,25 @@ def test_detection_flags_the_shared_point_and_never_the_new_one(new_value):
 def test_detection_of_a_new_point_alone_is_clean():
     report = detect_regressions(_history(shift=0.0, new_value=1000.0), _Cfg(), _RunCfg())
     assert not any(r.regressed for r in report.results)
+
+
+def test_a_point_one_earlier_run_left_out_is_still_judged():
+    # Six runs; the fifth left out the last point, and the sixth has it back 3x slower.
+    # The point has four other earlier runs, so it has a history of its own.
+    rng = np.random.default_rng(1)
+    values = 10.0 * (1.0 + 0.01 * rng.standard_normal((6, len(POINTS), 5)))
+    values[4, 3, :] = np.nan
+    values[5, 3, :] *= 3.0
+    ds = xr.Dataset(
+        {"cost": (["over_time", "point", "repeat"], values)},
+        coords={
+            "over_time": np.arange(6),
+            "point": [_label(p) for p in POINTS],
+            "a": ("point", [p["a"] for p in POINTS]),
+            "b": ("point", [p["b"] for p in POINTS]),
+            "repeat": np.arange(5),
+        },
+    )
+    report = detect_regressions(ds, _Cfg(), _RunCfg())
+    cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
+    assert cells == [{"point": _label(POINTS[3])}]
