@@ -77,16 +77,17 @@ def test_over_time_sweeps_close_the_history_cache(tmp_path, monkeypatch) -> None
 
 
 class FlakySweep(bn.ParametrizedSweep):
-    """Raises while ``fail`` is set, so one Bench can run a failed sweep and then a good one."""
+    """Raises; a test swaps in ``_double_x`` so one Bench can run a failed sweep and then a good one."""
 
-    fail = True
     x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
     out = bn.ResultFloat()
 
     def benchmark(self):
-        if FlakySweep.fail:
-            raise RuntimeError("benchmark failed")
-        self.out = self.x * 2
+        raise RuntimeError("benchmark failed")
+
+
+def _double_x(self) -> None:
+    self.out = self.x * 2
 
 
 def _sample_cache_is_open(bench: bn.Bench) -> bool:
@@ -98,7 +99,6 @@ def _sample_cache_is_open(bench: bn.Bench) -> bool:
 
 def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(FlakySweep, "fail", True)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
@@ -108,7 +108,7 @@ def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
         assert not _sample_cache_is_open(bench)
 
         # The next sweep on the same Bench opens the sample cache again and runs.
-        monkeypatch.setattr(FlakySweep, "fail", False)
+        monkeypatch.setattr(FlakySweep, "benchmark", _double_x)
         res = bench.plot_sweep("sample_close_on_error")
         assert res.ds["out"].values.ravel().tolist() == [0.0, 2.0]
         assert not _sample_cache_is_open(bench)
@@ -116,3 +116,16 @@ def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
         del bench, res
         gc.collect()
     assert _resource_warnings(caught) == []
+
+
+def test_sample_cache_closes_when_a_collector_cache_close_raises(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    bench = FlakySweep().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
+
+    def _raise() -> None:
+        raise OSError("collector close failed")
+
+    monkeypatch.setattr(bench._collector, "close_caches", _raise)
+    with pytest.raises(OSError, match="collector close failed"):
+        bench.plot_sweep("sample_close_after_collector_error")
+    assert not _sample_cache_is_open(bench)

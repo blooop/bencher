@@ -692,13 +692,21 @@ class FutureCache:
         removed_vals = self.cache.evict(tag)
         logger.info(f"removed: {removed_vals} items from the cache")
 
-    def close(self) -> None:
-        """Close the cache and shutdown the executor if they exist."""
+    def close_db(self) -> None:
+        """Close the cache's sqlite connection; the next cache access opens it again.
+
+        Unlike :meth:`close`, this leaves the executor alone, so it never waits
+        on jobs that are still running (a sweep that raised can leave some).
+        """
         # `is not None`, not truthiness: a diskcache Cache has __len__, so an
         # empty cache (a sweep that raised before it stored a sample) is falsy
         # and its open sqlite connection would never be closed.
         if self.cache is not None:
             self.cache.close()
+
+    def close(self) -> None:
+        """Close the cache and shutdown the executor if they exist."""
+        self.close_db()
         if self.executor:
             self.executor.shutdown()
             self.executor = None

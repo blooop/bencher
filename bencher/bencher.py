@@ -909,9 +909,13 @@ class Bench(BenchPlotServer):
             # The benchmark_inputs, history and sample caches each hold an open
             # sqlite connection. Close them when the sweep ends, also when it
             # raises; the next sweep on this Bench opens them again on first access.
-            self._collector.close_caches()
-            if self.sample_cache is not None:
-                self.sample_cache.close()
+            # The nested finally closes the sample cache also when a collector
+            # cache fails to close.
+            try:
+                self._collector.close_caches()
+            finally:
+                if self.sample_cache is not None:
+                    self.sample_cache.close_db()
 
     def _run_sweep(
         self,
