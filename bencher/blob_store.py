@@ -383,12 +383,10 @@ def resolve_blob(
     by a process that has since gone away.
 
     Raises:
-    ------
-    ValueError
-        If *cell* is not a blob reference at all.
-    FileNotFoundError
-        If it is one but names no readable file, listing every location tried so
-        the message says where to look rather than only that it failed.
+        ValueError: If *cell* is not a blob reference at all.
+        FileNotFoundError: If it is one but names no readable file, listing every
+            location tried so the message says where to look rather than only that
+            it failed.
     """
     name, _ = _parse_or_raise(str(cell), "resolve_blob")
     return _locate_blob(name, active_cache_dir(cache_dir), fallback_cache_dirs)
@@ -525,11 +523,8 @@ def load_blob(
     as a blob reference.
 
     Raises:
-    ------
-    ValueError
-        If *path* is not a blob reference.
-    FileNotFoundError
-        If it names no readable file in any location tried.
+        ValueError: If *path* is not a blob reference.
+        FileNotFoundError: If it names no readable file in any location tried.
     """
     name, blob_format = _parse_or_raise(str(path), "load_blob")
     return blob_format.load(_locate_blob(name, active_cache_dir(cache_dir), fallback_cache_dirs))
