@@ -8,6 +8,7 @@ import tempfile
 import warnings
 import webbrowser
 from collections.abc import Callable
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -80,37 +81,50 @@ class BenchableV2(Protocol):
 Benchable = BenchableV1 | BenchableV2
 
 
+# bn.run with a sampling_context shows the report only after BenchRunner.run returns.
+# It sets this to that show, so the one warning BenchRunner.run gives names it too.
+_show_after_run: ContextVar[bool | str | ShowMode] = ContextVar("_show_after_run", default=False)
+
+# What each request is, and the option that runs without it.
+_REPORT_REQUESTS = {
+    "save": "save=False",
+    "show": "show=False",
+    "publish": "publish=False",
+    "export": "no report_directory, BENCHER_REPORT_DIR or publication",
+}
+
+
 def _warn_if_report_needs_full_install(
-    *, save: bool, show: bool | str | ShowMode, export: bool = False
+    *, save: bool, show: bool | str | ShowMode, export: bool = False, publish: bool = False
 ) -> None:
     """On a light install, say before the sweep that the report this run asks for needs [full].
 
-    Saving, showing or exporting the HTML report needs panel (``report_directory`` and
-    ``publication`` export the complete report), so on a light install the run stops
-    with ``FullInstallRequiredError`` -- but only after the sweep, which can be the
-    expensive part. A warning first lets the caller stop at once, or let the samples
-    finish and read the text outputs.
+    Saving, showing, publishing or exporting the HTML report needs panel
+    (``report_directory`` and ``publication`` export the complete report), so on a light
+    install the run stops with ``FullInstallRequiredError`` -- but only after the sweep,
+    which can be the expensive part. A warning first lets the caller stop at once, or let
+    the samples finish and read the text outputs.
     """
     if PLOTTING_INSTALLED:
         return
     show_mode = ShowMode.NONE if show_disabled_by_env() else normalize_show(show)
-    asked = [
-        verb
-        for verb, wanted in (
-            ("save", save),
-            ("show", show_mode is not ShowMode.NONE),
-            ("export", export),
-        )
-        if wanted
-    ]
+    wanted = {
+        "save": save,
+        "show": show_mode is not ShowMode.NONE,
+        "publish": publish,
+        "export": export,
+    }
+    asked = [verb for verb, is_wanted in wanted.items() if is_wanted]
     if not asked:
         return
     logger.warning(
         "bencher: this run asks to %s the HTML report, and the report needs `%s`. "
         "On this light install the run stops with an error after the sweep. "
+        "To run without the report, use %s. "
         "Text output works without it: bn.result_to_json() and `bencher compare`.",
         " and ".join(asked),
         FULL_INSTALL_COMMAND,
+        "; ".join(_REPORT_REQUESTS[verb] for verb in asked),
     )
 
 
@@ -503,7 +517,12 @@ class BenchRunner:
             if report_directory is not None or publication is not None
             else None
         )
-        _warn_if_report_needs_full_install(save=save, show=show, export=complete_report is not None)
+        _warn_if_report_needs_full_install(
+            save=save,
+            show=_show_after_run.get() or show,
+            export=complete_report is not None,
+            publish=publish and self.publisher is not None,
+        )
         for r in range(min_repeats, final_max_repeats + 1):
             for lvl in range(min_subsampling_divisions, final_max_subsampling_divisions + 1):
                 report_level = None

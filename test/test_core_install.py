@@ -446,6 +446,8 @@ REPORT_PROBE = textwrap.dedent(
         "show='html', sampling_context=__import__('contextlib').nullcontext()",
         # The complete report for report_directory or publication is an HTML report too.
         "save=False, show=False, report_directory='complete'",
+        # publish renders the report too, for a publisher callback and for GitHub Pages.
+        "save=False, show=False, publish=True, publisher=lambda branch: ('remote', 'url')",
     ],
 )
 def test_a_run_that_asks_for_the_report_warns_before_the_sweep(tmp_path, core_env, kwargs):
@@ -463,3 +465,35 @@ def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env
     proc = _run([sys.executable, "-c", probe], tmp_path, core_env)
     assert proc.returncode == 0, proc.stderr
     assert "report needs" not in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        "save=True, show='html', sampling_context=__import__('contextlib').nullcontext()",
+        (
+            "save=True, show=False, repeats=1, max_repeats=2, subsampling_divisions=1, "
+            "max_subsampling_divisions=2"
+        ),
+    ],
+)
+def test_a_run_warns_about_the_report_once(tmp_path, core_env, kwargs):
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    assert proc.stderr.count("report needs") == 1, proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "option"),
+    [
+        ("save=True, show=False", "save=False"),
+        ("save=False, show='html'", "show=False"),
+        ("save=False, show=False, report_directory='complete'", "report_directory"),
+        ("save=False, show=False, publish=True, publisher=lambda b: ('r', 'u')", "publish=False"),
+    ],
+)
+def test_the_warning_names_the_option_that_avoids_the_report(tmp_path, core_env, kwargs, option):
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    (warning,) = [line for line in proc.stderr.splitlines() if "report needs" in line]
+    assert option in warning, warning
