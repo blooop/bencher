@@ -13,9 +13,17 @@ block below gives type checkers and IDEs the same names, and
 """
 
 import importlib
+import importlib.metadata
 import sys
 import types
 import warnings
+
+# Bound eagerly: the lazy ``__getattr__`` below refuses dunder names, and the metadata
+# lookup is stdlib only, so the light import stays light.
+try:
+    __version__ = importlib.metadata.version("holobench")
+except importlib.metadata.PackageNotFoundError:  # a source tree that is not installed
+    __version__ = "0+unknown"
 
 # matplotlib.projections warns at import time when it cannot import
 # mpl_toolkits.mplot3d, which disables *matplotlib's* 3D projection. Bencher only

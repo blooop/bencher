@@ -56,6 +56,15 @@ def test_the_full_extra_is_exactly_what_a_light_install_lacks() -> None:
     assert not light & HEAVY_PACKAGES
 
 
+def test_dunder_version_matches_metadata() -> None:
+    import importlib.metadata
+
+    import bencher
+
+    assert bencher.__version__ == importlib.metadata.version("holobench")
+    assert bencher.__version__ == PROJECT["version"]
+
+
 def test_every_dev_environment_installs_the_full_extra() -> None:
     """The test suite and the examples need the plotting stack."""
     for name, env in PYPROJECT["tool"]["pixi"]["environments"].items():
