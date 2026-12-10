@@ -58,7 +58,7 @@ from bencher.sweep_timings import SweepTimings, phase_timer
 from bencher.utils import AGG_FN_MAP, AggFn, normalize_agg_fn, params_to_str, resolve_aggregate
 from bencher.variables.inputs import IntSweep
 from bencher.variables.parametrised_sweep import ParametrizedSweep
-from bencher.variables.results import ResultHmap
+from bencher.variables.results import SCALAR_RESULT_TYPES, ResultHmap
 from bencher.variables.sweep_base import hash_sha1
 from bencher.worker_job import WorkerJob
 
@@ -94,6 +94,19 @@ PARETO_RANK = "pareto_rank"
 # A warm seed is one recorded sample, so its value is not the reduction an
 # aggregating study ranks on -- see `_warm_start_from_cache`.
 WARM_STARTED = "bencher_warm_started"
+
+
+def _log_precision(bench_res: BenchResult) -> None:
+    """Log, per scalar metric, the per-cell n and the change one cell can tell from noise."""
+    from bencher.report_export import _metric_precision, _precision_line, _snapshot_ds
+
+    ds = _snapshot_ds(bench_res)
+    for rv in bench_res.bench_cfg.result_vars:
+        if not isinstance(rv, SCALAR_RESULT_TYPES) or rv.name not in ds:
+            continue
+        precision = _metric_precision(ds[rv.name])
+        if precision is not None and precision["cells"]:
+            logger.info(_precision_line(rv.name, precision, getattr(rv, "units", None)))
 
 
 @cache
@@ -1069,6 +1082,7 @@ class Bench(BenchPlotServer):
         with phase_timer() as elapsed:
             bench_res.post_setup()
         timings.post_setup_ms = elapsed()
+        _log_precision(bench_res)
 
         if bench_cfg.auto_plot and not PLOTTING_INSTALLED:
             # A light install collects, checks claims and compares, but

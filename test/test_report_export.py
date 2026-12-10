@@ -1,6 +1,9 @@
 """Tests for machine-readable result export (bencher.report_export)."""
 
 import json
+import logging
+import math
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,14 +15,19 @@ import xarray as xr
 from bencher import (
     Bench,
     BenchRunCfg,
+    FloatSweep,
+    ParametrizedSweep,
+    ResultFloat,
     compare_results,
     comparison_to_json,
     result_to_dict,
     result_to_json,
     series_for_var,
 )
+from bencher.evidence_stats import t_ppf
 from bencher.example.benchmark_data import ExampleBenchCfg
 from bencher.regression import RegressionReport, RegressionResult
+from bencher.report_export import _metric_precision, _precision_line
 
 
 def _make_bench() -> Bench:
@@ -338,3 +346,90 @@ class TestResultToDictSeries(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Noisy(ParametrizedSweep):
+    """Each sample is ``normal(10, SIGMA)``: the noise in a cell is known."""
+
+    SIGMA = 0.5
+    rng = np.random.default_rng(0)
+
+    x = FloatSweep(default=0, bounds=(0, 1), samples=3)
+    y = ResultFloat()
+
+    def benchmark(self):
+        self.y = float(self.rng.normal(10.0, self.SIGMA))
+
+
+def _collect_noisy(repeats: int):
+    _Noisy.rng = np.random.default_rng(0)
+    return Bench("test_precision", _Noisy()).collect(
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=BenchRunCfg(repeats=repeats),
+        title=f"precision_{repeats}",
+    )
+
+
+def test_result_dict_reports_precision():
+    """Each cell's n, and the change in a cell that its noise hides, match the theory."""
+    precision = result_to_dict(_collect_noisy(repeats=30))["metrics"][0]["precision"]
+    assert precision["n_per_cell"] == 30
+    assert precision["n_per_cell_max"] == 30
+    assert precision["cells"] == 3
+    assert precision["cells_not_judged"] == 0
+    assert precision["failed_samples"] == 0
+    # A rerun of this design with the same n: Welch t, df n - 1, Bonferroni over 3 cells.
+    theory = t_ppf(1 - 0.05 / (2 * 3), 29) * _Noisy.SIGMA * math.sqrt(2 / 30)
+    assert precision["median_ci_half_width"] == pytest.approx(theory, rel=0.2)
+    assert precision["median_ci_half_width_percent"] == pytest.approx(
+        100 * precision["median_ci_half_width"] / 10.0, rel=0.05
+    )
+    worst = precision["worst_cell"]
+    assert set(worst["inputs"]) == {"x"}
+    assert worst["n"] == 30
+    assert worst["ci_half_width"] >= precision["median_ci_half_width"]
+    assert _is_jsonable(precision)
+
+
+def test_one_sample_per_cell_has_no_half_width():
+    precision = result_to_dict(_collect_noisy(repeats=1))["metrics"][0]["precision"]
+    assert precision["n_per_cell"] == 1
+    assert precision["cells_not_judged"] == 3
+    assert precision["median_ci_half_width"] is None
+    assert precision["worst_cell"] is None
+
+
+def test_sweep_prints_what_its_design_can_detect(caplog):
+    with caplog.at_level(logging.INFO, logger="bencher.bencher"):
+        _collect_noisy(repeats=30)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("y: ")]
+    assert len(lines) == 1, caplog.text
+    assert "30 samples per cell" in lines[0]
+    assert "cannot be told from noise" in lines[0]
+    assert re.search(r"±\d+(\.\d+)? ?%", lines[0]), lines[0]
+
+
+def test_sweep_with_one_sample_per_cell_prints_no_number(caplog):
+    with caplog.at_level(logging.INFO, logger="bencher.bencher"):
+        _collect_noisy(repeats=1)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("y: ")]
+    assert len(lines) == 1, caplog.text
+    assert "cannot be judged" in lines[0]
+    assert "±" not in lines[0]
+
+
+def test_precision_of_a_zero_mean_metric_is_in_its_units():
+    """No percent for a cell whose mean is 0; a cell with one sample is not judged."""
+    values = np.array([[-1.0, 1.0, -1.0, 1.0], [2.0, np.nan, np.nan, np.nan]])
+    da = xr.DataArray(values, dims=("x", "repeat"), coords={"x": [0.0, 1.0]})
+    precision = _metric_precision(da)
+    assert precision["cells"] == 2
+    assert precision["cells_not_judged"] == 1
+    assert precision["failed_samples"] == 3
+    assert precision["median_ci_half_width_percent"] is None
+    assert precision["worst_cell"]["inputs"] == {"x": 0.0}
+    line = _precision_line("y", precision, "m")
+    assert "1 to 4 samples per cell" in line
+    assert f"±{precision['median_ci_half_width']:.3g} m" in line
+    assert "1 cell with fewer than 2 samples is not judged" in line

@@ -25,6 +25,7 @@ comparison) leaves it alone, so a reader must tolerate keys it does not know.
 from __future__ import annotations
 
 import json
+import math
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,7 @@ import xarray as xr
 
 from bencher.change_stats import change_between, not_comparable
 from bencher.claims import evaluate_claim, outcome_to_dict
+from bencher.evidence_stats import t_ppf
 from bencher.regression import (
     _finite_or_none,
     detect_regressions,
@@ -51,6 +53,9 @@ if TYPE_CHECKING:
     from bencher.results.bench_result import BenchResult
 
 SCHEMA_VERSION = 1
+
+# Family-wise false-alarm rate over one metric's cells, as regression detection uses.
+_PRECISION_ALPHA = 0.05
 
 
 def _provenance(bench_res: BenchResult) -> dict:
@@ -86,12 +91,117 @@ def _metric_entry(bench_res: BenchResult, rv: param.Parameter) -> dict:
     except (ValueError, IndexError, KeyError, TypeError):
         entry["optimal_value"] = None
         entry["optimal_inputs"] = {}
+    # This run's samples only, not an accumulated over_time history.
+    da = _snapshot_ds(bench_res)[rv.name]
+    precision = _metric_precision(da)
+    if precision is not None:
+        entry["precision"] = precision
     claim = getattr(rv, "claim", None)
     if claim is not None:
-        # Judged on this run's samples only, not on an accumulated over_time history.
-        da = _snapshot_ds(bench_res)[rv.name]
         entry["claim"] = {"claim": str(claim), **outcome_to_dict(evaluate_claim(claim, da))}
     return entry
+
+
+def _metric_precision(da: xr.DataArray) -> dict | None:
+    """What one run's design can tell from noise in each cell of the input grid.
+
+    A cell is one point of the grid; its samples lie along ``repeat``. For each cell
+    with ``n >= 2`` finite samples the half-width is that of the two-sided Welch t
+    interval of the change in the cell mean against a rerun with the same ``n`` and
+    spread: ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``, with the conservative
+    degrees of freedom ``min(na, nb) - 1`` and a Bonferroni level over the ``k``
+    cells that hold a sample (a 5% false-alarm rate for the whole grid). A cell with
+    fewer than 2 samples has no estimate of its noise: it is not judged and has no
+    half-width. Returns ``None`` when *da* has no ``repeat`` dimension.
+    """
+    if "repeat" not in da.dims:
+        return None
+    cell_dims = [d for d in da.dims if d != "repeat"]
+    values = np.asarray(da.transpose(*cell_dims, "repeat").values, dtype=float)
+    values = values.reshape(-1, values.shape[-1])
+    finite = np.isfinite(values)
+    counts = finite.sum(axis=1)
+    cells = int((counts > 0).sum())
+    alpha = _PRECISION_ALPHA / max(cells, 1)
+    judged = []
+    for index, (row, ok) in enumerate(zip(values, finite, strict=True)):
+        n = int(ok.sum())
+        if n < 2:  # noqa: PLR2004 - two samples are the fewest that estimate the noise
+            continue
+        samples = row[ok]
+        half = t_ppf(1.0 - alpha / 2.0, n - 1) * float(samples.std(ddof=1)) * math.sqrt(2.0 / n)
+        mean = float(samples.mean())
+        percent = 100.0 * half / abs(mean) if mean != 0 else None
+        judged.append((half, percent, n, index))
+    occupied = counts[counts > 0]
+    precision: dict = {
+        "n_per_cell": int(occupied.min()) if cells else 0,
+        "n_per_cell_max": int(occupied.max()) if cells else 0,
+        "failed_samples": int((~finite).sum()),
+        "cells": cells,
+        "cells_not_judged": cells - len(judged),
+        "family_alpha": _PRECISION_ALPHA,
+        "median_ci_half_width": None,
+        "median_ci_half_width_percent": None,
+        "worst_cell": None,
+    }
+    if not judged:
+        return precision
+    halves = [h for h, _, _, _ in judged]
+    percents = [p for _, p, _, _ in judged if p is not None]
+    precision["median_ci_half_width"] = _finite_or_none(float(np.median(halves)))
+    # Percent only when every judged cell has a nonzero mean, so the cells compare alike.
+    by_percent = len(percents) == len(judged)
+    if by_percent:
+        precision["median_ci_half_width_percent"] = _finite_or_none(float(np.median(percents)))
+    half, percent, n, index = max(judged, key=lambda j: (j[1] or 0.0) if by_percent else j[0])
+    position = np.unravel_index(index, [da.sizes[d] for d in cell_dims]) if cell_dims else ()
+    precision["worst_cell"] = {
+        "inputs": {
+            d: _coord_scalar(da[d].values[i])
+            for d, i in zip(cell_dims, position, strict=True)
+            if d in da.coords
+        },
+        "n": n,
+        "ci_half_width": _finite_or_none(half),
+        "ci_half_width_percent": None if percent is None else _finite_or_none(percent),
+    }
+    return precision
+
+
+def _precision_line(variable: str, precision: dict, units: str | None = None) -> str:
+    """One line that says what the design can tell from noise in one cell."""
+    n_low, n_high = precision["n_per_cell"], precision["n_per_cell_max"]
+    n_text = f"{n_low}" if n_low == n_high else f"{n_low} to {n_high}"
+    plural = "" if n_high == 1 else "s"
+    lead = f"{variable}: {n_text} sample{plural} per cell, {precision['cells']} cells"
+    worst = precision["worst_cell"]
+    if worst is None:
+        return (
+            f"{lead}; with fewer than 2 samples a cell has no estimate of its noise, "
+            "so a change in one cell cannot be judged"
+        )
+    if precision["median_ci_half_width_percent"] is not None:
+        typical = f"±{precision['median_ci_half_width_percent']:.2g}%"
+        worst_text = f"±{worst['ci_half_width_percent']:.2g}%"
+    else:
+        unit = f" {units}" if units else ""
+        typical = f"±{precision['median_ci_half_width']:.3g}{unit}"
+        worst_text = f"±{worst['ci_half_width']:.3g}{unit}"
+    where = ", ".join(f"{k}={v}" for k, v in worst["inputs"].items())
+    line = (
+        f"{lead}; a change under about {typical} in one cell cannot be told from noise "
+        f"(worst cell {worst_text}"
+        + (f" at {where}" if where else "")
+        + f"; 95% Welch t interval, Bonferroni over {precision['cells']} cells)"
+    )
+    if skipped := precision["cells_not_judged"]:
+        line += (
+            "; 1 cell with fewer than 2 samples is not judged"
+            if skipped == 1
+            else f"; {skipped} cells with fewer than 2 samples are not judged"
+        )
+    return line
 
 
 def _coord_scalar(values: np.ndarray) -> Any:
