@@ -324,10 +324,10 @@ automatically, so no existing report gains a plot it did not ask for.
 
 Under `over_time`, a `ResultDataSet` renders its history, not only the latest run: each
 cell stores a blob-store path, so every time point's payload stays loadable and the report
-shows a labelled per-time grid — one pane per snapshot under its timestamp. Like every
-other over_time layout, the grid shows at most `max_slider_points` snapshots (default 10),
-evenly spaced and always ending on the newest; set `max_slider_points=None` to show every
-snapshot. Cells cached before
+shows a labelled per-time grid — one pane per snapshot under its timestamp. A time point
+with no value for the result gets no pane. The grid shows at most `max_slider_points`
+recorded snapshots (default 10), evenly spaced and always ending on the newest recorded
+one; set `max_slider_points=None` to show every recorded snapshot. Cells cached before
 the blob store existed (legacy index cells) render where their payload list is still
 available and as a labelled placeholder where it is not. See the
 [ResultDataSet over time example](reference/meta/result_types/result_dataset/example_result_dataset_1d_over_time)
