@@ -7,7 +7,6 @@ from dataclasses import replace
 import pytest
 
 from bencher.execution import Execution
-from bencher.scorecard.model import build_cell
 from bencher.scorecard import (
     ReportLayout,
     ScorecardConfig,
@@ -15,6 +14,7 @@ from bencher.scorecard import (
     discover_summaries,
     generate_scorecard,
 )
+from bencher.scorecard.model import build_cell
 
 
 def write_report(root, execution, configurations):
