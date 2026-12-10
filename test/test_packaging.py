@@ -156,6 +156,14 @@ def test_the_light_install_has_no_heavy_package(light_venv: Path, tmp_path: Path
 
 
 @wheel_only
+def test_the_light_install_reports_the_project_version(light_venv: Path, tmp_path: Path) -> None:
+    probe = "import bencher; print(bencher.__version__)"
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == PROJECT["version"]
+
+
+@wheel_only
 def test_bencher_guide_prints_the_packaged_guide(light_venv: Path, tmp_path: Path) -> None:
     proc = _run(light_venv, [str(light_venv / "bin" / "bencher"), "guide"], tmp_path)
     assert proc.returncode == 0, proc.stderr
