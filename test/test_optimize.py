@@ -141,6 +141,14 @@ def _run_cfg():
     return cfg
 
 
+def _pane_texts(pane) -> list[str]:
+    """Every text object in *pane* and in the layouts nested in it."""
+    texts = [pane.object] if isinstance(getattr(pane, "object", None), str) else []
+    for child in getattr(pane, "objects", []):
+        texts += _pane_texts(child)
+    return texts
+
+
 def _seeded_sampler(seed: int = 0) -> optuna.samplers.TPESampler:
     """A TPE sampler that suggests the same trials on every run.
 
@@ -1242,4 +1250,4 @@ class TestOptimizeResultSamples:
         assert opt.result in bench.results
         tab = bench.report._tab_for_result(opt.result)
         assert tab is not None
-        assert "cannot become an Optuna study" not in repr(bench.report.pane)
+        assert not any("Optuna study creation failed" in t for t in _pane_texts(bench.report.pane))
