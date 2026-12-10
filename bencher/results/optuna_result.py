@@ -23,7 +23,7 @@ from bencher.results.bench_result_base import BenchResultBase, ReduceType
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only used inside collect_optuna_plots(), so import it lazily there.
 from bencher.utils import hmap_canonical_input
-from bencher.variables.inputs import BoolSweep, PointsSweep
+from bencher.variables.inputs import BoolSweep, PointsSweep, _point_keys
 from bencher.variables.time import TimeEvent, TimeSnapshot
 
 if TYPE_CHECKING:
@@ -82,7 +82,7 @@ def _with_point_columns(df: pd.DataFrame, trial_vars: list[Parameter]) -> pd.Dat
             continue
         pts = var.values()
         by_label = {str(p): p.inputs for p in pts}
-        for key in var.point_keys():
+        for key in _point_keys(var):
             if key in df.columns:
                 continue
             if var.name in df.columns:
@@ -101,10 +101,10 @@ def _expand_points_sweeps(
         if not isinstance(var, PointsSweep):
             out.append(var)
             continue
-        missing = [k for k in var.point_keys() if k not in point_vars]
+        missing = [k for k in _point_keys(var) if k not in point_vars]
         if missing:
             raise ValueError(f"the points of '{var.name}' set {missing}, which the study lacks")
-        out.extend(point_vars[k] for k in var.point_keys())
+        out.extend(point_vars[k] for k in _point_keys(var))
     return out
 
 
@@ -197,13 +197,38 @@ class OptunaResult(BenchResultBase):
         return study
 
     def bench_results_to_optuna_trials(
+        self, include_meta: bool = True, target_names: list[str] | None = None
+    ) -> list:
+        """Convert an xarray dataset to optuna trials so optuna can further optimise or plot.
+
+        Args:
+            include_meta (bool): When True, include all variables (inputs + meta like repeat
+                and over_time) as trial parameters for importance analysis. When False, use
+                only input variables with partition/aggregation via the optimize flag.
+            target_names: The objectives each trial should carry values for, in order.
+                Defaults to every directional result var of this result's own config.
+                A caller seeding a *study* must pass that study's targets: a trial's
+                values are positional against the study's directions, so a sweep that
+                records more objectives than the study searches would seed values in
+                the wrong slots -- or, with a differing count, be rejected outright.
+
+        Returns:
+            list[optuna.trial.FrozenTrial]: Optuna trials derived from benchmark results.
+
+        Raises:
+            ValueError: if *target_names* names a result this sweep did not record, or
+                the sweep has a points sweep (it has no distribution).
+        """
+        return self._optuna_trials(include_meta, target_names)
+
+    def _optuna_trials(
         self,
         include_meta: bool = True,
         target_names: list[str] | None = None,
         *,
         point_vars: Mapping[str, Parameter] | None = None,
     ) -> list:
-        """Convert an xarray dataset to optuna trials so optuna can further optimise or plot.
+        """:meth:`bench_results_to_optuna_trials`, for a study that this result seeds.
 
         Args:
             include_meta (bool): When True, include all variables (inputs + meta like repeat

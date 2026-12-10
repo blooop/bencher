@@ -2106,7 +2106,7 @@ class Bench(BenchPlotServer):
                 logger.debug("Result '%s' records no study target", res.bench_cfg.title)
                 continue
             try:
-                trials = res.bench_results_to_optuna_trials(
+                trials = res._optuna_trials(  # noqa: SLF001 - the package seeds its own study
                     True, target_names, point_vars=point_vars
                 )
                 for trial in trials:
@@ -2221,7 +2221,7 @@ class Bench(BenchPlotServer):
             return None
         import pandas as pd
 
-        from bencher.results._points_result import _points_result
+        from bencher.results.points_result import _points_result
 
         try:
             res = _points_result(
