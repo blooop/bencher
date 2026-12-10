@@ -42,16 +42,19 @@ class RerunResult(BenchResultBase):
     Mapping strategy (three phases):
 
     **Phase 0 - over_time** (the only rerun timeline):
+
     - If ``over_time`` is present it is iterated as the ``log_tick`` timeline.
     - All other data is logged statically (no timeline scrubber unless
       ``over_time`` is used).
 
     **Phase A - Peel categorical dims** as entity-tree branches:
+
     - If cats AND floats exist: peel ALL cats as entity branches.
     - If cats ONLY (no floats): peel cats until exactly 1 remains
       (the last cat becomes the BarChart axis).
 
     **Phase B - Handle remaining float dims**:
+
     - 0 dims -> ``rr.Scalars`` (scalar value)
     - 1 dim, cat -> ``rr.BarChart``
     - 1 dim, float (no over_time) -> line graph via ``_log_line_graph``
@@ -207,12 +210,14 @@ class RerunResult(BenchResultBase):
         import rerun as rr
         import rerun.blueprint as rrb
 
-        from bencher.utils import gen_rerun_data_path
+        from bencher.utils import gen_rerun_data_path, rerun_application_id
         from bencher.utils_rrd import rrd_file_to_pane
 
         bench_name = self.bench_cfg.bench_name or "bencher"
         recording = rr.RecordingStream(
-            f"bencher/{bench_name}", make_default=False, make_thread_default=False
+            rerun_application_id(f"bencher_{bench_name}"),
+            make_default=False,
+            make_thread_default=False,
         )
 
         # Disable log_time before any logging so wall-clock timestamps are never recorded
