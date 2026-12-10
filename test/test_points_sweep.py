@@ -336,6 +336,21 @@ def test_over_time_with_the_same_list_keeps_point_coords():
     assert list(ds["a"].values) == [0.1, 0.3, 0.5]
 
 
+def test_history_pairs_points_whose_keys_come_in_another_order():
+    tag = f"points-hist-{uuid.uuid4().hex}"
+    orders = [POINTS, [{"b": p["b"], "a": p["a"]} for p in POINTS]]
+    for i, points in enumerate(orders):
+        res = _bench(over_time=True, clear_history=(i == 0), run_tag=tag).plot_sweep(
+            "hist",
+            input_vars=[bn.PointsSweep(points)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    ds = res.to_xarray()
+    assert ds.sizes == {"point": 3, "over_time": 2, "repeat": 1}
+    assert not np.isnan(ds["cost"].values).any()
+
+
 class Shifted(bn.ParametrizedSweep):
     a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
     b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
