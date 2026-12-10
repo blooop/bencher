@@ -529,9 +529,12 @@ def _point_value(key: str, value: Any) -> Any:
 class SweepPoint(str):
     """One point of a :class:`PointsSweep`.
 
-    The string is the label of the point, built from its inputs
-    (``"a=0.1, b=2"``); it is the coordinate of the point on the ``point`` dim.
-    :attr:`inputs` holds the real inputs, which the worker receives as kwargs.
+    The string is the label of the point, built from its inputs sorted by name
+    (``"a=0.1, b=2"``); it is the coordinate of the point on the ``point`` dim. The
+    label, the equality of two points and the hash depend only on the inputs, not on
+    the key order of the dict: compare, history and regression detection pair points
+    by label. :attr:`inputs` holds the real inputs in the caller's key order, and the
+    worker receives them as kwargs.
     """
 
     __slots__ = ("_inputs",)
@@ -540,7 +543,7 @@ class SweepPoint(str):
         clean = {str(k): _point_value(str(k), v) for k, v in inputs.items()}
         label = ", ".join(
             f"{k}={type(v).__name__}.{v.name}" if isinstance(v, Enum) else f"{k}={v!r}"
-            for k, v in clean.items()
+            for k, v in sorted(clean.items())
         )
         obj = super().__new__(cls, label)
         obj._inputs = clean
@@ -558,7 +561,7 @@ class SweepPoint(str):
         return (SweepPoint, (self._inputs,))
 
     def __bencher_hash__(self) -> Any:
-        return _make_hashable(self._inputs)
+        return _make_hashable(dict(sorted(self._inputs.items())))
 
 
 class PointsSweep(SweepSelector):
@@ -614,8 +617,8 @@ class PointsSweep(SweepSelector):
                     f"Every point needs the same keys: point 0 has {keys}, "
                     f"point {i} has {[str(k) for k in p]}"
                 )
-            # The first point fixes the key order, so the label of a point does not
-            # depend on the order its dict was written in.
+            # The first point fixes the key order of the real inputs (coordinates and
+            # table columns); the label sorts the keys, so it ignores this order.
             pts.append(SweepPoint({k: p[k] for k in keys}))
         seen: set[str] = set()
         for i, q in enumerate(pts):

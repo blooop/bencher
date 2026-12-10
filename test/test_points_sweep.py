@@ -138,7 +138,7 @@ def test_numpy_scalars_give_the_same_label_and_cache_key():
         [{"a": np.float64(0.1), "b": np.int64(2), "mode": np.str_("x"), "flag": np.bool_(True)}]
     )
     p, q = plain.values()[0], numpy.values()[0]
-    assert str(p) == str(q) == "a=0.1, b=2, mode='x', flag=True"
+    assert str(p) == str(q) == "a=0.1, b=2, flag=True, mode='x'"
     assert type(q.inputs["a"]) is float
     assert type(q.inputs["b"]) is int
     assert hash_sha1(p.inputs) == hash_sha1(q.inputs)
@@ -180,6 +180,28 @@ def test_two_nan_points_are_duplicates():
 def test_key_order_of_a_point_does_not_change_its_label():
     ps = bn.PointsSweep([{"a": 0.1, "b": 0.2}, {"b": 0.4, "a": 0.3}])
     assert [str(v) for v in ps.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
+
+
+def test_the_label_and_sweep_hash_do_not_depend_on_the_key_order_of_the_first_point():
+    """The label is the key that compare, history and regression detection pair points
+    on, so two sweeps of the same points must give the same labels and the same hash
+    whatever key order the caller wrote. The real inputs keep the caller's order."""
+    ab = bn.PointsSweep([{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}])
+    ba = bn.PointsSweep([{"b": 0.2, "a": 0.1}, {"b": 0.4, "a": 0.3}])
+    assert [str(v) for v in ba.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
+    assert [str(v) for v in ab.values()] == [str(v) for v in ba.values()]
+    assert ab.hash_persistent() == ba.hash_persistent()
+    assert ba.point_keys() == ["b", "a"]
+    assert list(ba.values()[0].inputs) == ["b", "a"]
+
+
+def test_a_key_order_swap_pairs_every_point_in_compare():
+    random.seed(3)
+    base = _shifted(POINTS, 0.0)
+    cand = _shifted([{"b": p["b"], "a": p["a"]} for p in POINTS], 0.0)
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert metric["change"]["n"] == len(POINTS)
 
 
 @pytest.mark.parametrize(
