@@ -620,3 +620,13 @@ def test_points_sweep_doc_examples_run(doc):
 def test_doc_claims_close_values_are_two_points():
     ps = bn.PointsSweep([{"a": 0.1 + 0.2}, {"a": 0.3}])
     assert len(ps.values()) == 2
+
+
+def test_a_points_cell_is_written_as_its_label():
+    # A cell that is one point shows the label of the point, not "point=" in front of
+    # it. The label keeps the quotes on a string, so "1" and 1 stay two points.
+    from bencher.verdict import _cell_label
+
+    (p,) = bn.PointsSweep([{"obj": "mug", "speed": 2.0}]).values()
+    assert _cell_label({"point": p}) == "obj='mug', speed=2.0"
+    assert _cell_label({"point": p, "mode": "x"}) == "obj='mug', speed=2.0, mode=x"
