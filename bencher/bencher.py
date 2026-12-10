@@ -53,10 +53,15 @@ from bencher.results.rerun_timeline import (
 )
 from bencher.sample_order import SampleOrder
 from bencher.source_link import source_of
-from bencher.sweep_executor import SweepExecutor, validate_declared_vars, worker_kwargs_wrapper
+from bencher.sweep_executor import (
+    SweepExecutor,
+    resolve_point_inputs,
+    validate_declared_vars,
+    worker_kwargs_wrapper,
+)
 from bencher.sweep_timings import SweepTimings, phase_timer
 from bencher.utils import AGG_FN_MAP, AggFn, normalize_agg_fn, params_to_str, resolve_aggregate
-from bencher.variables.inputs import IntSweep
+from bencher.variables.inputs import IntSweep, PointsSweep
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 from bencher.variables.results import ResultHmap
 from bencher.variables.sweep_base import hash_sha1
@@ -697,6 +702,12 @@ class Bench(BenchPlotServer):
         # rather than the mixed bag of strings, dicts and objects the caller passed.
         input_vars_in, result_vars_in, const_vars_in = validate_declared_vars(
             input_vars_in, result_vars_in, const_vars_in
+        )
+        const_vars_in = resolve_point_inputs(
+            input_vars_in,
+            const_vars_in,
+            explicit_const=const_vars is not None,
+            worker_class_instance=self.worker_class_instance,
         )
 
         if title is None:
@@ -1995,6 +2006,14 @@ class Bench(BenchPlotServer):
 
         input_vars_in = _convert_seq(input_vars_in, "input")
         result_vars_in = _convert_seq(result_vars_in, "result")
+        for iv in input_vars_in:
+            if isinstance(iv, PointsSweep):
+                # ValueError: the variable is valid; its use as a search space is not.
+                raise ValueError(  # noqa: TRY004
+                    f"optimize() cannot search over the points sweep '{iv.name}': a list of "
+                    "chosen points is not a search space. Pass the sweep variables of its "
+                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                )
 
         if isinstance(const_vars_in, dict):
             const_vars_in = list(const_vars_in.items())

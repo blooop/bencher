@@ -1,0 +1,283 @@
+"""PointsSweep: a sweep over points that the caller chooses."""
+
+import importlib.util
+import pickle
+import random
+import uuid
+from typing import ClassVar
+
+import numpy as np
+import pytest
+import xarray as xr
+
+import bencher as bn
+from bencher.evidence import evidence_markdown
+from bencher.report_export import compare_results, result_to_dict
+from bencher.variables.sweep_base import hash_sha1
+
+
+class TwoInputs(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), units="m")
+    b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    mode = bn.StringSweep(["x", "y"])
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    calls: ClassVar[list] = []
+
+    def benchmark(self):
+        TwoInputs.calls.append((self.a, self.b, self.mode))
+        self.cost = self.a * 10 + self.b + (0.5 if self.mode == "y" else 0.0)
+
+
+POINTS = [{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}, {"a": 0.5, "b": 0.6}]
+
+
+def _bench(**run_kwargs):
+    run_kwargs.setdefault("auto_plot", False)
+    return TwoInputs().to_bench(bn.BenchRunCfg(**run_kwargs))
+
+
+def test_worker_gets_real_inputs_and_dataset_has_coords():
+    TwoInputs.calls.clear()
+    res = _bench(repeats=2).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    assert sorted(set(TwoInputs.calls)) == [(0.1, 0.2, "x"), (0.3, 0.4, "x"), (0.5, 0.6, "x")]
+    assert len(TwoInputs.calls) == 6
+    ds = res.to_xarray()
+    assert dict(ds.sizes) == {"point": 3, "repeat": 2}
+    assert ds["a"].dims == ("point",)
+    assert list(ds["a"].values) == [0.1, 0.3, 0.5]
+    assert list(ds["b"].values) == [0.2, 0.4, 0.6]
+    assert ds["a"].attrs.get("units") == "m"
+    assert list(ds["point"].values) == ["a=0.1, b=0.2", "a=0.3, b=0.4", "a=0.5, b=0.6"]
+    assert ds["cost"].sel(point="a=0.3, b=0.4").values.tolist() == [3.4, 3.4]
+
+
+def _cache_bench(tag, **run_kwargs):
+    run_kwargs.setdefault("repeats", 2)
+    return _bench(cache_samples=True, run_tag=tag, **run_kwargs)
+
+
+def test_defaults_do_not_override_a_point_and_other_constants_still_apply():
+    TwoInputs.calls.clear()
+    _bench().plot_sweep(
+        "pts",
+        input_vars=[bn.PointsSweep(POINTS[:2])],
+        result_vars=["cost"],
+        const_vars={"mode": "y"},
+    )
+    assert TwoInputs.calls == [(0.1, 0.2, "y"), (0.3, 0.4, "y")]
+
+
+def test_a_point_key_in_explicit_const_vars_raises():
+    with pytest.raises(ValueError, match="'a' is in const_vars"):
+        _bench().plot_sweep(
+            "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"], const_vars={"a": 0.9}
+        )
+
+
+def test_sample_cache_is_keyed_on_real_inputs():
+    tag = f"points-{uuid.uuid4().hex}"
+    TwoInputs.calls.clear()
+    first = _cache_bench(tag, clear_sample_cache=True).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    assert len(TwoInputs.calls) == 6
+    TwoInputs.calls.clear()
+    second_list = [POINTS[2], {"a": 0.9, "b": 0.9}, POINTS[0]]
+    second = _cache_bench(tag).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(second_list)], result_vars=["cost"]
+    )
+    # Only the new point runs; the two shared points come from the cache.
+    assert TwoInputs.calls == [(0.9, 0.9, "x")] * 2
+    label = "a=0.5, b=0.6"
+    assert (
+        first.to_xarray()["cost"].sel(point=label).values.tolist()
+        == second.to_xarray()["cost"].sel(point=label).values.tolist()
+    )
+    # A grid sweep over the same real inputs reuses the entries of the points sweep.
+    TwoInputs.calls.clear()
+    _cache_bench(tag).plot_sweep(
+        "grid", input_vars=[bn.sweep("a", [0.1]), bn.sweep("b", [0.2])], result_vars=["cost"]
+    )
+    assert TwoInputs.calls == []
+
+
+def test_numpy_scalars_give_the_same_label_and_cache_key():
+    plain = bn.PointsSweep([{"a": 0.1, "b": 2, "mode": "x", "flag": True}])
+    numpy = bn.PointsSweep(
+        [{"a": np.float64(0.1), "b": np.int64(2), "mode": np.str_("x"), "flag": np.bool_(True)}]
+    )
+    p, q = plain.values()[0], numpy.values()[0]
+    assert str(p) == str(q) == "a=0.1, b=2, mode=x, flag=True"
+    assert type(q.inputs["a"]) is float
+    assert type(q.inputs["b"]) is int
+    assert hash_sha1(p.inputs) == hash_sha1(q.inputs)
+    assert plain.hash_persistent() == numpy.hash_persistent()
+
+
+def test_key_order_of_a_point_does_not_change_its_label():
+    ps = bn.PointsSweep([{"a": 0.1, "b": 0.2}, {"b": 0.4, "a": 0.3}])
+    assert [str(v) for v in ps.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
+
+
+@pytest.mark.parametrize(
+    ("points", "error", "match"),
+    [
+        ([], ValueError, "at least one point"),
+        ([{"a": 0.1}, {"a": 0.1}], ValueError, "duplicate"),
+        ([{"a": 0.1}, {"b": 0.1}], ValueError, "same keys"),
+        ([{"a": [1, 2]}], TypeError, "must be a scalar"),
+        ({"a": 0.1}, TypeError, "list of dicts"),
+        ([{"point": 1}], ValueError, "sweep name"),
+    ],
+)
+def test_bad_points_raise(points, error, match):
+    with pytest.raises(error, match=match):
+        bn.PointsSweep(points)
+
+
+def test_unknown_key_raises():
+    with pytest.raises(ValueError, match="'nope' is not an input of TwoInputs"):
+        _bench().plot_sweep(
+            "pts", input_vars=[bn.PointsSweep([{"a": 0.1, "nope": 1}])], result_vars=["cost"]
+        )
+
+
+def test_key_that_is_also_an_input_variable_raises():
+    with pytest.raises(ValueError, match="'a' is also an input variable"):
+        _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS), "a"], result_vars=["cost"])
+
+
+def test_key_in_two_points_sweeps_raises():
+    with pytest.raises(ValueError, match="set by two points sweeps"):
+        _bench().plot_sweep(
+            "pts",
+            input_vars=[
+                bn.PointsSweep([{"a": 0.1}]),
+                bn.PointsSweep([{"a": 0.2, "b": 0.1}], name="other"),
+            ],
+            result_vars=["cost"],
+        )
+
+
+def test_points_times_a_grid_dim():
+    TwoInputs.calls.clear()
+    res = _bench().plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS), "mode"], result_vars=["cost"]
+    )
+    ds = res.to_xarray()
+    assert dict(ds.sizes) == {"point": 3, "mode": 2, "repeat": 1}
+    assert ds["cost"].sel(point="a=0.1, b=0.2", mode="y").item() == pytest.approx(1.7)
+    assert len(TwoInputs.calls) == 6
+
+
+def test_samples_per_var_and_subsampling_do_not_thin_points():
+    for kw in ({"samples_per_var": 1}, {"subsampling_divisions": 1}):
+        res = _bench(**kw).plot_sweep(
+            "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+        )
+        assert res.to_xarray().sizes["point"] == 3, kw
+
+
+def test_hash_persistent_differs_for_two_lists():
+    assert bn.PointsSweep(POINTS).hash_persistent() != bn.PointsSweep(POINTS[:2]).hash_persistent()
+
+
+def test_over_time_with_the_same_list_keeps_point_coords():
+    tag = f"points-hist-{uuid.uuid4().hex}"
+    for i in range(3):
+        res = _bench(over_time=True, clear_history=(i == 0), run_tag=tag).plot_sweep(
+            "hist",
+            input_vars=[bn.PointsSweep(POINTS)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 3
+    assert ds["a"].dims == ("point",)
+    assert list(ds["a"].values) == [0.1, 0.3, 0.5]
+
+
+class Shifted(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize, claim="< 100")
+
+    shift = 0.0
+
+    def benchmark(self):
+        bump = Shifted.shift if self.a == 0.3 else 0.0
+        self.cost = 1.0 + self.a + self.b + bump + 0.01 * random.gauss(0, 1)
+
+
+def _shifted(points, shift):
+    Shifted.shift = shift
+    bench = Shifted().to_bench(bn.BenchRunCfg(repeats=10, auto_plot=False))
+    return bench.plot_sweep("cmp", input_vars=[bn.PointsSweep(points)], result_vars=["cost"])
+
+
+def test_compare_pairs_points_by_inputs_and_lists_the_left_out_points():
+    random.seed(1)
+    base = _shifted(POINTS, 0.0)
+    cand = _shifted([POINTS[1], POINTS[0], {"a": 0.9, "b": 0.9}], 0.5)
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    # The change is paired over the two points that both sides measured.
+    assert metric["change"]["method"] == "paired_bootstrap"
+    assert metric["change"]["n"] == 2
+    assert metric["change"]["mean_diff"] == pytest.approx(0.25, abs=0.02)
+    md = evidence_markdown(base, cand, comparison=comparison)
+    rows = {line.split(" | ")[0].strip("| "): line for line in md.splitlines() if "| a=" in line}
+    assert set(rows) == {"a=0.1, b=0.2", "a=0.3, b=0.4"}
+    assert "Left out: point=a=0.5, b=0.6 (before only); point=a=0.9, b=0.9 (after only)." in md
+
+
+def test_claim_names_the_point():
+    random.seed(2)
+    res = _shifted(POINTS, 0.0)
+    (metric,) = result_to_dict(res)["metrics"]
+    claim = metric["claim"]
+    assert claim["holds"] is True
+    assert claim["worst_inputs"]["point"] == "a=0.5, b=0.6"
+
+
+def test_save_and_load_round_trip(tmp_path):
+    res = _shifted(POINTS, 0.0)
+    path = bn.save_result(res, tmp_path / "pts.pkl")
+    loaded = bn.load_result(path)
+    xr.testing.assert_identical(loaded.to_xarray(), res.to_xarray())
+    iv = loaded.bench_cfg.input_vars[0]
+    assert isinstance(iv, bn.PointsSweep)
+    assert iv.values()[0].inputs == POINTS[0]
+
+
+def test_sweep_point_pickles_with_its_inputs():
+    p = bn.PointsSweep(POINTS).values()[1]
+    q = pickle.loads(pickle.dumps(p))
+    assert q == p
+    assert q.inputs == POINTS[1]
+
+
+def test_multiprocessing_executor():
+    res = _bench(repeats=2, executor=bn.Executors.MULTIPROCESSING).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    assert res.to_xarray()["cost"].sel(point="a=0.5, b=0.6").values.tolist() == [5.6, 5.6]
+
+
+def test_optimize_refuses_a_points_sweep():
+    pytest.importorskip("optuna")
+    with pytest.raises(ValueError, match="not a search space"):
+        _bench().optimize(input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"], n_trials=2)
+
+
+def test_auto_plots_and_optuna_plots_do_not_raise():
+    pytest.importorskip("panel")
+    res = _bench(repeats=2).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"]
+    )
+    assert res.to_auto_plots() is not None
+    if importlib.util.find_spec("optuna") is not None:
+        res.to_optuna_plots()
