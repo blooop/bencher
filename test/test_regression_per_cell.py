@@ -88,10 +88,10 @@ def test_single_cell_regression_is_reported():
 
 def test_the_cell_names_itself_in_the_summary_and_the_table():
     report = _detect(_grid(shift=0.30))
-    assert "  cost @ obj=mug, speed=2.0: +" in report.summary()
+    assert "  cost @ obj=mug, speed=2: +" in report.summary()
     assert report.summary().startswith("Regressions detected in 1 variable(s):")
     markdown = report.to_markdown()
-    assert "| cost @ obj=mug, speed=2.0 |" in markdown
+    assert "| cost @ obj=mug, speed=2 |" in markdown
     # The pooled result is not listed as "within threshold" while a cell regressed.
     assert "within threshold" not in markdown
 
@@ -419,5 +419,14 @@ def test_a_change_with_an_unclear_size_has_its_own_word():
     assert unclear[0].to_dict()["verdict"] == "changed, size not clear"
     summary = report.summary()
     assert summary.startswith("No regressions detected.")
-    assert "1 cell changed, size not clear: cost @ obj=mug, speed=2.0" in summary
+    assert "1 cell changed, size not clear: cost @ obj=mug, speed=2" in summary
     assert "changed, size not clear" in report.to_markdown()
+
+
+def test_one_formatter_writes_every_cell_label():
+    from bencher.evidence import _where
+    from bencher.verdict import _cell_label
+
+    cell = {"obj": np.str_("mug"), "speed": np.float64(2.0), "n": 3, "gain": 0.30000000000000004}
+    assert _cell_label(cell) == "obj=mug, speed=2, n=3, gain=0.3"
+    assert _where(cell) == _cell_label(cell)

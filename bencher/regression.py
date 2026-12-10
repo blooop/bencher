@@ -26,7 +26,7 @@ from bencher.change_stats import (
 from bencher.history import BIRTH_ATTR
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, cell_label
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -381,7 +381,7 @@ def _result_label(r: RegressionResult) -> str:
     """The variable, and its cell when it has one: ``cost @ object=mug, speed=1.0``."""
     if r.cell is None:
         return r.variable
-    return f"{r.variable} @ {cell_label(r.cell)}"
+    return f"{r.variable} @ {_cell_label(r.cell)}"
 
 
 def _format_summary_line(r: RegressionResult) -> str:

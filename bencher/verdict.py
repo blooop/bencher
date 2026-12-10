@@ -28,9 +28,22 @@ _MAXIMIZE = "maximize"
 CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
 
 
-def cell_label(cell: Mapping[str, object]) -> str:
-    """An input cell as text: ``object=mug, speed=1.0``."""
-    return ", ".join(f"{k}={v}" for k, v in cell.items())
+def _value_text(value: object) -> str:
+    """One input value as text: a float to 6 significant digits, all else as ``str``.
+
+    A string is written bare, with no quotes; a numpy scalar as its Python value.
+    """
+    item = getattr(value, "item", None)
+    if callable(item):
+        value = item()
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return str(value)
+
+
+def _cell_label(cell: Mapping[str, object]) -> str:
+    """An input cell as text: ``object=mug, speed=1.5``. The one formatter for a cell."""
+    return ", ".join(f"{k}={_value_text(v)}" for k, v in cell.items())
 
 
 def _finite_value(value: object) -> float | None:
