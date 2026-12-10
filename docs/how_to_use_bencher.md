@@ -115,6 +115,8 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 
 - The sweep is one dimension, `point`. Its coordinate is a label per point
   (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
+  The label lists the inputs sorted by name, so it does not depend on the key order of
+  the dicts. The coordinates keep the key order of the first point.
 - The worker receives the real inputs. The sample cache is keyed on them, so two lists
   share the points they have in common. A grid shares entries with a points sweep only
   when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
