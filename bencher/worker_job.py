@@ -5,7 +5,7 @@ from functools import cached_property
 from typing import Any
 
 from bencher.utils import hmap_canonical_input
-from bencher.variables.inputs import SweepPoint
+from bencher.variables.inputs import _SweepPoint
 
 from .utils import hash_sha1
 
@@ -64,7 +64,7 @@ class WorkerJob:
         """Complete input as a dictionary with dimension names as keys."""
         function_input = {}
         for name, value in zip(self.dims_name, self.function_input_vars, strict=True):
-            if isinstance(value, SweepPoint):
+            if isinstance(value, _SweepPoint):
                 # A points sweep: the worker receives the real inputs, so the sample
                 # cache below is keyed on them and not on the point label.
                 function_input.update(value.inputs)

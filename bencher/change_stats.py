@@ -45,12 +45,12 @@ from __future__ import annotations
 import math
 import warnings
 from functools import lru_cache
-from statistics import NormalDist
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR
+from bencher.evidence_stats import t_ppf
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -113,55 +113,10 @@ def stat_verdict(
     return INCREASED if rose else DECREASED
 
 
-# Above this many degrees of freedom the Cornish-Fisher series is exact to 4 digits.
-_T_SERIES_DF = 300
-
-
-def _t_central_mass(theta: float, df: int) -> float:
-    """``P(|T| < sqrt(df) * tan(theta))`` for Student's t with integer *df*.
-
-    The closed form for integer degrees of freedom (Abramowitz and Stegun 26.7.3-4).
-    """
-    c2, s, c = math.cos(theta) ** 2, math.sin(theta), math.cos(theta)
-    term = total = 1.0
-    if df % 2:
-        if df == 1:
-            return 2.0 * theta / math.pi
-        for k in range(1, (df - 1) // 2):
-            term *= 2 * k / (2 * k + 1) * c2
-            total += term
-        return 2.0 / math.pi * (theta + s * c * total)
-    for k in range(1, df // 2):
-        term *= (2 * k - 1) / (2 * k) * c2
-        total += term
-    return s * total
-
-
 @lru_cache(maxsize=256)
-def _t_quantile(p: float, df: float) -> float:
-    """The *p* quantile (``p > 0.5``) of Student's t, with *df* rounded down.
-
-    The standard library only, so it works on a light install. Rounding
-    *df* down widens the interval, which errs on the side of fewer alarms.
-    """
-    df = max(1, int(df))
-    if df > _T_SERIES_DF:
-        z = NormalDist().inv_cdf(p)
-        return (
-            z
-            + (z**3 + z) / (4 * df)
-            + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
-            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * df**3)
-        )
-    target = 2.0 * p - 1.0
-    low, high = 0.0, math.pi / 2.0
-    for _ in range(80):
-        mid = (low + high) / 2.0
-        if _t_central_mass(mid, df) < target:
-            low = mid
-        else:
-            high = mid
-    return math.sqrt(df) * math.tan((low + high) / 2.0)
+def _t(p: float, df: int) -> float:
+    """:func:`~bencher.evidence_stats.t_ppf`, cached: a large grid asks for few values."""
+    return t_ppf(p, df)
 
 
 def _welch_interval(
@@ -191,15 +146,15 @@ def _welch_interval(
     else:
         se2 = float(after.var(ddof=1)) / na + float(before.var(ddof=1)) / nb
         df = min(na, nb) - 1
-    half = _t_quantile(1.0 - alpha / 2.0, df) * math.sqrt(se2)
+    half = _t(1.0 - alpha / 2.0, df) * math.sqrt(se2)
     return diff, diff - half, diff + half
 
 
 # History runs that hold a cell before the noise between runs can be estimated.
-MIN_RUNS_FOR_RUN_NOISE = 3
+_MIN_RUNS_FOR_RUN_NOISE = 3
 # The noise behind a cell's interval, as its text says it.
-REPEAT_NOISE_ONLY = "repeat noise only"
-RUN_NOISE = "the larger of repeat noise and run-to-run noise"
+_REPEAT_NOISE_ONLY = "repeat noise only"
+_RUN_NOISE = "the larger of repeat noise and run-to-run noise"
 
 
 def _cell_change_interval(
@@ -210,12 +165,12 @@ def _cell_change_interval(
     *history_runs* holds the cell's samples in each earlier run; a run that did not
     measure the cell is left out. The interval is the Welch interval of the current
     samples against all history samples (:func:`_welch_interval`: the repeat noise).
-    With :data:`MIN_RUNS_FOR_RUN_NOISE` or more runs that hold the cell, it is widened
+    With :data:`_MIN_RUNS_FOR_RUN_NOISE` or more runs that hold the cell, it is widened
     to the t interval of the current run mean against the mean of the run means,
     ``t(1 - alpha/2, k - 1) * s_runs * sqrt(1 + 1/k)``, when that is wider: an offset
     between runs (warm-up, machine load) then counts as noise. Returns
-    ``(change, low, high, noise)``, with *noise* :data:`REPEAT_NOISE_ONLY` or
-    :data:`RUN_NOISE`, or ``None`` when there is no estimate of the noise.
+    ``(change, low, high, noise)``, with *noise* :data:`_REPEAT_NOISE_ONLY` or
+    :data:`_RUN_NOISE`, or ``None`` when there is no estimate of the noise.
     """
     runs = [r for r in (_finite(r) for r in history_runs) if len(r)]
     before = np.concatenate(runs) if runs else np.array([])
@@ -223,17 +178,13 @@ def _cell_change_interval(
     if interval is None:
         return None
     diff, low, high = interval
-    if len(runs) < MIN_RUNS_FOR_RUN_NOISE:
-        return diff, low, high, REPEAT_NOISE_ONLY
+    if len(runs) < _MIN_RUNS_FOR_RUN_NOISE:
+        return diff, low, high, _REPEAT_NOISE_ONLY
     run_means = np.array([float(r.mean()) for r in runs])
     k = len(run_means)
-    between = (
-        _t_quantile(1.0 - alpha / 2.0, k - 1)
-        * float(run_means.std(ddof=1))
-        * math.sqrt(1.0 + 1.0 / k)
-    )
+    between = _t(1.0 - alpha / 2.0, k - 1) * float(run_means.std(ddof=1)) * math.sqrt(1.0 + 1.0 / k)
     half = max(high - diff, between)
-    return diff, diff - half, diff + half, RUN_NOISE
+    return diff, diff - half, diff + half, _RUN_NOISE
 
 
 def _mean_interval(values: np.ndarray, alpha: float) -> tuple[float, float, float] | None:
@@ -243,7 +194,7 @@ def _mean_interval(values: np.ndarray, alpha: float) -> tuple[float, float, floa
     if n < MIN_SAMPLES:
         return None
     mean = float(values.mean())
-    half = _t_quantile(1.0 - alpha / 2.0, n - 1) * float(values.std(ddof=1)) / math.sqrt(n)
+    half = _t(1.0 - alpha / 2.0, n - 1) * float(values.std(ddof=1)) / math.sqrt(n)
     return mean, mean - half, mean + half
 
 
@@ -418,7 +369,7 @@ def _cell_verdict(
     must pass the margin (*margin* percent of the baseline mean; a baseline mean of 0
     gives a margin of 0, so the absolute change counts), and the whole interval must
     lie on that side of 0. An interval that clears 0 while the mean does not pass the
-    margin, but the interval reaches past it, reads :data:`CHANGED_SIZE_NOT_CLEAR`.
+    margin, but the interval reaches past it, reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
     """
     rose = diff > 0
     if (rose and low <= 0.0) or (not rose and high >= 0.0):
@@ -426,7 +377,7 @@ def _cell_verdict(
     size = margin * abs(baseline_mean) / 100.0
     if not abs(diff) > size:
         far = high if rose else -low
-        return CHANGED_SIZE_NOT_CLEAR if far > size else "unchanged"
+        return _CHANGED_SIZE_NOT_CLEAR if far > size else "unchanged"
     if direction == "minimize":
         return REGRESSED if rose else IMPROVED
     if direction == "maximize":

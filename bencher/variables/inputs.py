@@ -13,7 +13,7 @@ import yaml
 from param import Integer, Number, Selector
 
 from bencher.variables.sweep_base import SUBSAMPLING_DIVISIONS_SAMPLES, SweepBase, shared_slots
-from bencher.verdict import POINTS_DIM
+from bencher.verdict import _POINTS_DIM
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -527,7 +527,7 @@ def _point_value(key: str, value: Any) -> Any:
     return value
 
 
-class SweepPoint(str):
+class _SweepPoint(str):
     """One point of a :class:`PointsSweep`.
 
     The string is the label of the point, built from its inputs sorted by name
@@ -558,10 +558,10 @@ class SweepPoint(str):
         return dict(self._inputs)
 
     def __repr__(self) -> str:
-        return f"SweepPoint({self._inputs!r})"
+        return f"_SweepPoint({self._inputs!r})"
 
-    def __reduce__(self) -> tuple[type[SweepPoint], tuple[dict[str, Any]]]:
-        return (SweepPoint, (self._inputs,))
+    def __reduce__(self) -> tuple[type[_SweepPoint], tuple[dict[str, Any]]]:
+        return (_SweepPoint, (self._inputs,))
 
     def __bencher_hash__(self) -> Any:
         return _make_hashable(dict(sorted(self._inputs.items())))
@@ -586,16 +586,15 @@ class PointsSweep(SweepSelector):
     search variable.
     """
 
-    __slots__ = [*shared_slots, "point_units"]
+    __slots__ = [*shared_slots, "_point_units"]
     # Units label the coordinates; they do not change which points run.
-    _sweep_hash_exclude = ("point_units",)
+    _sweep_hash_exclude = ("_point_units",)
 
     def __init__(
         self,
         points: Sequence[Mapping[str, Any]],
         *,
-        name: str = POINTS_DIM,
-        units: str = "ul",
+        name: str = _POINTS_DIM,
         **params: Any,
     ) -> None:
         if isinstance(points, Mapping) or not isinstance(points, Sequence):
@@ -622,7 +621,7 @@ class PointsSweep(SweepSelector):
                 )
             # The first point fixes the key order of the real inputs (coordinates and
             # table columns); the label sorts the keys, so it ignores this order.
-            pts.append(SweepPoint({k: p[k] for k in keys}))
+            pts.append(_SweepPoint({k: p[k] for k in keys}))
         seen: set[str] = set()
         for i, q in enumerate(pts):
             if q in seen:
@@ -634,23 +633,13 @@ class PointsSweep(SweepSelector):
             self,
             objects=pts,
             instantiate=False,
-            units=units,
             optimize=False,
             default=pts[0],
             **params,
         )
         self.name = name
         # Units of each real input, filled from the worker class by plot_sweep.
-        self.point_units: dict[str, str] = {}
-
-    def point_keys(self) -> list[str]:
-        """Names of the real inputs that each point sets."""
-        return list(self.objects[0].inputs)
-
-    def point_coords(self) -> dict[str, list[Any]]:
-        """Value of each real input for each point, in point order."""
-        pts = self.values()
-        return {k: [q.inputs[k] for q in pts] for k in self.point_keys()}
+        self._point_units: dict[str, str] = {}
 
     def with_samples(self, samples: int) -> PointsSweep:  # noqa: ARG002
         """Return an unchanged copy: the caller chose every point, so none is dropped."""
@@ -663,6 +652,22 @@ class PointsSweep(SweepSelector):
     ) -> PointsSweep:
         """Return an unchanged copy: the caller chose every point, so none is dropped."""
         return deepcopy(self)
+
+
+def _point_keys(ps: PointsSweep) -> list[str]:
+    """Names of the real inputs that each point of *ps* sets."""
+    return list(ps.objects[0].inputs)
+
+
+def _point_coords(ps: PointsSweep) -> dict[str, list[Any]]:
+    """Value of each real input for each point of *ps*, in point order."""
+    pts = ps.values()
+    return {k: [q.inputs[k] for q in pts] for k in _point_keys(ps)}
+
+
+def _point_units(ps: PointsSweep) -> dict[str, str]:
+    """Units of each real input of *ps*: the dict that the sweep fills from the worker."""
+    return ps._point_units  # noqa: SLF001 - the helpers of the points sweep live here
 
 
 class IntSweep(Integer, SweepBase):

@@ -309,7 +309,7 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
     new_dims = {d: s for d, s in fresh.sizes.items() if d != "over_time"}
     # A points dim may change size: each label is one point, so the outer join
     # keeps the union of points and leaves a point a run did not measure empty.
-    points_dims = shared_points_dims(ds_old, fresh)
+    points_dims = _shared_points_dims(ds_old, fresh)
     if set(old_dims) != set(new_dims) or any(
         old_dims[d] != new_dims[d] for d in old_dims if d not in points_dims
     ):
@@ -328,7 +328,7 @@ def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
     return {(dim, frozenset(names)) for dim, names in by_dim.items()}
 
 
-def grid_against_points(a: xr.Dataset, b: xr.Dataset) -> bool:
+def _grid_against_points(a: xr.Dataset, b: xr.Dataset) -> bool:
     """True when one side swept a points list and the other swept the same inputs as a grid.
 
     A grid holds each input as a dim; a points list holds them as coords along one
@@ -345,7 +345,7 @@ def _is_nan(value: Any) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
 
-def collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
+def _collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
     """*ds_old* with each input coord of a points dim back to one value per point.
 
     A plain concat (the code before points histories kept their coords) gave an
@@ -369,12 +369,12 @@ def collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Datas
     return ds_old
 
 
-def shared_points_dims(a: xr.Dataset, b: xr.Dataset) -> set[Hashable]:
+def _shared_points_dims(a: xr.Dataset, b: xr.Dataset) -> set[Hashable]:
     """Points dims that *a* and *b* share, with the same input coords along each."""
     return {dim for dim, _ in _points_dims(a) & _points_dims(b)}
 
 
-def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
+def _points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
     """*da* with only the points that have a value in every ``over_time`` run that has data.
 
     A points list can change between runs, so a point that a run did not measure is
@@ -409,7 +409,7 @@ def _held_points(ds: xr.Dataset, dim: Hashable, names: list[str]) -> set:
     return labels
 
 
-def points_only_one_side_holds(
+def _points_only_one_side_holds(
     base: xr.Dataset, cand: xr.Dataset, names: list[str]
 ) -> dict[str, list]:
     """The labels of each shared points dim that only one side has a value for.
@@ -419,14 +419,14 @@ def points_only_one_side_holds(
     both sides hold the same points.
     """
     out: dict[str, list] = {"baseline_only": [], "candidate_only": []}
-    for dim in sorted(shared_points_dims(base, cand), key=str):
+    for dim in sorted(_shared_points_dims(base, cand), key=str):
         held = [_held_points(ds, dim, names) for ds in (base, cand)]
         out["baseline_only"] += sorted(held[0] - held[1], key=str)
         out["candidate_only"] += sorted(held[1] - held[0], key=str)
     return out
 
 
-def keep_shared_points(
+def _keep_shared_points(
     base: xr.Dataset, cand: xr.Dataset, names: list[str]
 ) -> tuple[xr.Dataset, xr.Dataset, bool]:
     """*base* and *cand* with only the points both hold, on each shared points dim.
@@ -437,7 +437,7 @@ def keep_shared_points(
     points dim has no point that both sides hold.
     """
     no_shared_point = False
-    for dim in sorted(shared_points_dims(base, cand), key=str):
+    for dim in sorted(_shared_points_dims(base, cand), key=str):
         both = _held_points(base, dim, names) & _held_points(cand, dim, names)
         no_shared_point |= not both
         base = base.isel({dim: np.array([v in both for v in base[dim].values.tolist()])})
