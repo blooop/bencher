@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     # module's own import chain pulls in.
     from collections.abc import Callable, Sequence
 
+    import pandas as pd
     from param import Parameter
 
     from bencher.bench_cfg import BenchCfg
@@ -149,6 +150,40 @@ class BenchResult(
         self.n_attempted: int = 0
         self.collected_identity: SweepIdentity | None = None
         self.collected_series: str | None = None
+
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        input_vars: list[str],
+        result_vars: list[str | Parameter],
+        *,
+        bench_name: str = "imported",
+        title: str | None = None,
+    ) -> BenchResult:
+        """Make a result from a table of samples that you measured outside bencher.
+
+        Each row is one sample. Rows with equal values in the ``input_vars`` columns
+        become repeats of one point, in row order; a point with fewer rows is padded
+        with NaN. The result is a points sweep (one ``point`` dim, the inputs as
+        coordinates), so ``bencher compare``, claims, ``result_to_json`` and the report
+        accept it. It does not fill the sample cache and does not join a history.
+
+        Args:
+            df: one row per sample.
+            input_vars: the names of the input columns.
+            result_vars: result columns: a name (becomes a ``ResultFloat``) or a result
+                variable whose ``name`` is the column name.
+            bench_name: the benchmark name of the result.
+            title: the title of the result; defaults to ``bench_name``.
+
+        Raises:
+            ValueError: a missing column, no rows, an empty input value, or a result
+                column that is not numeric. The message names the column.
+        """
+        from bencher.results.points_result import points_result
+
+        return points_result(df, input_vars, result_vars, bench_name=bench_name, title=title)
 
     @property
     def n_failed(self) -> int:

@@ -24,6 +24,11 @@ ds["cost"].mean("repeat").to_dataframe()
 `bn.save_result(res, "run.pkl")` writes a result; `bencher ab` writes `base.pkl` and
 `candidate.pkl` for you.
 
+Data that you measured outside bencher: `bn.BenchResult.from_dataframe(df,
+input_vars=[...], result_vars=[...])` makes a result that `bencher compare`, claims and
+the report accept. Do not write a CSV from inside the benchmark function:
+`res.to_pandas()` gives one row per sample.
+
 When a custom analysis is asked for a second time, move it into a bencher benchmark.
 
 ## Match the shape of the question

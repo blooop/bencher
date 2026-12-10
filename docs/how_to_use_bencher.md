@@ -1094,6 +1094,29 @@ for a metric that the change adds; otherwise it is the baseline's outcome, and t
 repeats the `claim` on that metric's `metrics` entry. The claim is not part
 of the variable's cache identity: changing it keeps cached samples and over-time history.
 
+### Samples measured outside bencher: `BenchResult.from_dataframe`
+
+A table with one row per sample becomes a result that `bencher compare`, claims,
+`result_to_json` and the report accept:
+
+```python
+df = pd.read_csv("trials.csv")            # columns: inflation, speed, time
+time = bn.ResultFloat(units="s", direction=bn.OptDir.minimize, claim="< 5")
+time.name = "time"                        # a result var made outside a class needs a name
+res = bn.BenchResult.from_dataframe(df, input_vars=["inflation", "speed"], result_vars=[time])
+bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candidate.pkl
+```
+
+- Rows with equal inputs become repeats of one point, in row order. A point with fewer
+  rows is padded with NaN; claims count only the real samples.
+- The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
+  imported tables pair by their inputs in `bencher compare`.
+- A result name given as a string becomes a `ResultFloat` with no direction.
+- A missing column, a table with no rows, an empty input value or a result column that is
+  not numeric raises `ValueError` with the column name.
+- The result does not fill the sample cache and does not join a history.
+- The other way: `res.to_pandas()` gives one row per sample, with the inputs as columns.
+
 ### Deciding whether a test is flaky
 
 To show that a test fails rarely enough, run it until the evidence decides, with
