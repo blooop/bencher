@@ -22,6 +22,7 @@ from bencher.change_stats import (
     NO_SIGNIFICANT_CHANGE,
     NOT_COMPARABLE,
     TOO_FEW_SAMPLES,
+    _cell_changes,
     change_between,
     paired_change,
     unpaired_change,
@@ -177,12 +178,14 @@ EXISTING_METRIC_KEYS = {
     "verdict",
 }
 
+CELL_METRIC_KEYS = {"cells", "cells_total", "cells_regressed", "cells_improved", "cells_not_judged"}
+
 
 def test_compare_adds_a_change_record_and_keeps_every_existing_key():
     cmp = bn.compare_results(_shift(0.0), _shift(-0.09))
     assert cmp["schema_version"] == 1
     (metric,) = cmp["metrics"]
-    assert set(metric) == EXISTING_METRIC_KEYS | {"change"}
+    assert set(metric) == EXISTING_METRIC_KEYS | {"change"} | CELL_METRIC_KEYS
     assert metric["verdict"] == "improved"
     assert metric["regressed"] is False
     assert metric["method"] == "percentage"
@@ -603,3 +606,70 @@ def test_the_radar_front_matter_keeps_the_curves_readable_in_dark_mode():
     assert "      graticuleStrokeWidth: 0\n" in front
     assert re.search(r"^  ticks 1$", body, re.MULTILINE)
     assert re.search(r"^  graticule polygon$", body, re.MULTILINE)
+
+
+# --- _cell_changes: one record per candidate input cell ------------------------------
+
+
+def _cells_da(values, xs=(0, 1, 2)) -> xr.DataArray:
+    """A (x, repeat) array: one row of repeats per cell."""
+    return xr.DataArray(
+        np.asarray(values, dtype=float), dims=("x", "repeat"), coords={"x": list(xs)}
+    )
+
+
+_STEADY = [[10.0, 10.1, 9.9]] * 3
+
+
+def test_cell_changes_flags_the_cell_that_moved():
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert [c["verdict"] for c in cells] == ["unchanged", "regressed", "unchanged"]
+    moved = cells[1]
+    assert moved["inputs"] == {"x": 1}
+    assert (moved["n_baseline"], moved["n_candidate"]) == (3, 3)
+    assert moved["change_percent"] == pytest.approx(20.0)
+    assert moved["ci_level"] == pytest.approx(1 - 0.05 / 3)
+    assert moved["ci_low"] < moved["mean_diff"] < moved["ci_high"]
+
+
+def test_cell_changes_mirrors_for_maximize_and_no_direction():
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    up = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)
+    assert up[1]["verdict"] == "improved"
+    free = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)
+    assert free[1]["verdict"] == "increased"
+
+
+def test_a_move_inside_the_margin_is_unchanged():
+    cand = [[10.0, 10.1, 9.9], [10.8, 10.81, 10.79], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "unchanged"
+    assert cells[1]["ci_low"] > 0  # clear of 0, but inside the ±10% margin
+
+
+def test_cell_changes_lists_each_candidate_cell_and_drops_baseline_only_cells():
+    # m counts the cells with a candidate sample, so the list holds each of them.
+    base = _cells_da(_STEADY, xs=(0, 1, 2))
+    cand = _cells_da(_STEADY, xs=(1, 2, 3))
+    cells = _cell_changes(base, cand, "minimize", 10.0)
+    assert [c["inputs"]["x"] for c in cells] == [1, 2, 3]
+    assert [c["verdict"] for c in cells] == ["unchanged", "unchanged", "not judged"]
+    assert (cells[2]["n_baseline"], cells[2]["baseline_mean"]) == (0, None)
+
+
+def test_one_sample_on_each_side_is_not_judged():
+    cells = _cell_changes(_cells_da([[10.0]] * 3), _cells_da([[13.0]] * 3), "minimize", 10.0)
+    assert {c["verdict"] for c in cells} == {"not judged"}
+    assert all(c["ci_low"] is None for c in cells)
+
+
+def test_no_swept_input_gives_no_cells():
+    base = xr.DataArray([10.0, 10.1], dims=("repeat",))
+    assert _cell_changes(base, base + 2, "minimize", 10.0) == []
+
+
+def test_a_one_cell_grid_gives_no_cells():
+    # One cell is the grid mean, which the change record already judges.
+    base, cand = _cells_da([[10.0, 10.1, 9.9]], xs=(0,)), _cells_da([[12.0, 12.1, 11.9]], xs=(0,))
+    assert _cell_changes(base, cand, "minimize", 10.0) == []

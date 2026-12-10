@@ -67,7 +67,7 @@ class LegacyResultPlugin:
 def _declared_kwargs(callback: Callable) -> frozenset[str] | None:
     """The keyword names a fixed-signature callback accepts.
 
-    Returns None when it takes **kwargs or its signature cannot be introspected (no filtering in either case).
+    Returns None when it takes ``**kwargs`` or its signature cannot be introspected (no filtering in either case).
     Deliberately uncached: an lru_cache here would pin every callback — including
     per-run closures and bound methods with their captured data — for process
     lifetime, and would crash on unhashable callables.

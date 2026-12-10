@@ -6,6 +6,6 @@ dependencies:
   - pip
   - sqlite=3.48.0
   - pip:
-      - -e ../[full]
+      - -e ../[full,rerun,seaborn]
       - -r requirements.txt
       - matplotlib

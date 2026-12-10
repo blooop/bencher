@@ -67,11 +67,30 @@ def test_the_docs_build_installs_the_full_extra() -> None:
     """Read the Docs installs the repo from docs/conda-environment.yml, then runs every example.
 
     A bare ``-e ../`` is now the light install, with no Panel or HoloViews, and the
-    gallery fails to render.
+    gallery fails to render. The rerun and seaborn extras come from pyproject too, so the
+    docs build uses the same version window as a user install.
     """
     env = (ROOT / "docs" / "conda-environment.yml").read_text(encoding="utf-8")
     editable = [line.strip() for line in env.splitlines() if line.strip().startswith("- -e ")]
-    assert editable == ["- -e ../[full]"], editable
+    assert editable == ["- -e ../[full,rerun,seaborn]"], editable
+
+
+def test_docs_requirements_repeat_no_extra() -> None:
+    """A second pin in docs/requirements.txt drifts from the extra it repeats."""
+    extras = PROJECT["optional-dependencies"]
+    declared = {_import_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
+    lines = (ROOT / "docs" / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    pinned = {_import_name(line) for line in lines if line.strip()}
+    assert not pinned & declared
+
+
+def test_the_classifiers_name_every_supported_python() -> None:
+    """PyPI shows the supported Pythons from the classifiers, not from requires-python."""
+    low, high = re.fullmatch(r">=3\.(\d+),<3\.(\d+)", PROJECT["requires-python"]).groups()
+    expected = {f"Programming Language :: Python :: 3.{m}" for m in range(int(low), int(high))}
+    listed = {c for c in PROJECT["classifiers"] if re.fullmatch(r".* :: 3\.\d+", c)}
+    assert listed == expected
+    assert f"License :: OSI Approved :: {PROJECT['license']} License" in PROJECT["classifiers"]
 
 
 # ---------------------------------------------------------------- the built wheel

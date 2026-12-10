@@ -24,6 +24,7 @@ class ViolinResult(DistributionResult):
     the distribution of metrics across different configurations or repetitions.
 
     Violin plots display:
+
     - The full probability density of the data (the width of the "violin" at each point)
     - Summary statistics like median and interquartile ranges
     - The overall distribution shape, revealing features like multi-modality that
