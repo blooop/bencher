@@ -211,16 +211,20 @@ def _precision_line(variable: str, precision: dict, units: str | None = None) ->
             f"{lead}; with fewer than 2 samples a cell has no estimate of its noise, "
             "so a change in one cell cannot be judged"
         )
+    # One form at any number of repeats: the half-width in the metric's units, then
+    # the percent of the mean when every judged cell has a mean clear of 0.
+    unit = f" {units}" if units else ""
+    typical = f"±{_sig(precision['median_ci_half_width'], 3)}{unit}"
+    worst_text = f"±{_sig(worst['ci_half_width'], 3)}{unit}"
     if precision["median_ci_half_width_percent"] is not None:
-        typical = f"±{_sig(precision['median_ci_half_width_percent'], 2)}%"
-        worst_text = f"±{_sig(worst['ci_half_width_percent'], 2)}%"
-    else:
-        unit = f" {units}" if units else ""
-        typical = f"±{_sig(precision['median_ci_half_width'], 3)}{unit}"
-        worst_text = f"±{_sig(worst['ci_half_width'], 3)}{unit}"
+        typical += f" or ±{_sig(precision['median_ci_half_width_percent'], 2)}%"
+        worst_text += f" or ±{_sig(worst['ci_half_width_percent'], 2)}%"
     where = ", ".join(f"{k}={v}" for k, v in worst["inputs"].items())
+    # The half-width is the bound of the interval: a true change of that size clears
+    # it about half the time, and a change of twice that size almost every time.
     line = (
-        f"{lead}; a change under about {typical} in one cell cannot be told from repeat noise "
+        f"{lead}; in the median cell a change under about {typical} cannot be told from "
+        "repeat noise; plan for about twice that to find a change "
         f"(worst cell {worst_text}"
         + (f" at {where}" if where else "")
         + f"; 95% Welch t interval, Bonferroni over {cells}; "

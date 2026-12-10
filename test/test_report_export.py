@@ -519,3 +519,19 @@ def test_precision_of_huge_values_does_not_crash_the_line():
     precision = _metric_precision(_cells([[1e200, 2e200, 3e200]] * 2))
     assert precision["median_ci_half_width"] is not None
     assert "cannot be told from repeat noise" in _precision_line("y", precision)
+
+
+def test_precision_line_keeps_one_unit_form():
+    """Few and many repeats give the same form: the half-width in the units, then the percent.
+
+    At 3 repeats a wide interval can hold 0, so there is no percent; the line must not
+    switch from ms to % as repeats grow. It says the number is for the median cell and
+    that a change of that size is found only about half the time.
+    """
+    rng = np.random.default_rng(3)
+    few = _precision_line("y", _metric_precision(_cells(rng.normal(1.0, 1.0, (4, 3)))), "ms")
+    many = _precision_line("y", _metric_precision(_cells(rng.normal(10.0, 1.0, (4, 30)))), "ms")
+    for line in (few, many):
+        assert re.search(r"median cell a change under about ±[\d.]+ ms", line), line
+        assert "plan for about twice that" in line, line
+    assert re.search(r"±[\d.]+ ms or ±[\d.]+%", many), many
