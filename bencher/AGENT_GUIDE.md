@@ -60,8 +60,10 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   one run; read the JSON yourself. For the health page that people read, write it with
   `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`; the scorecard
   (`bencher.scorecard.generate_scorecard(reports_dir)`) finds a summary only at that path.
-- A light install cannot save, show, publish or export (`report_directory`) the HTML report;
-  bencher says so before the sweep starts.
+- A light install has no HTML report. `bn.run` skips the show with one log line and
+  returns the results. `save`, `publish` and `report_directory` stop the run with an
+  error before the first sample. The `adaptive` regression method skips its drift test
+  (it needs scipy) and still runs its step test.
 
 ## Rules for every benchmark
 
