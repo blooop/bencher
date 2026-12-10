@@ -25,7 +25,6 @@ comparison) leaves it alone, so a reader must tolerate keys it does not know.
 from __future__ import annotations
 
 import json
-import math
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,16 +32,18 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from bencher.change_stats import (
+    _CELL_ALPHA,
     _NOT_JUDGED,
     IMPROVED,
+    MIN_SAMPLES,
     NOT_COMPARABLE,
     REGRESSED,
     _cell_changes,
+    _welch_interval,
     change_between,
     not_comparable,
 )
 from bencher.claims import evaluate_claim, outcome_to_dict
-from bencher.evidence_stats import t_ppf
 from bencher.history import (
     _concat_keep_dim_coords,
     _grid_against_points,
@@ -67,9 +68,6 @@ if TYPE_CHECKING:
     from bencher.results.bench_result import BenchResult
 
 SCHEMA_VERSION = 1
-
-# Family-wise false-alarm rate over one metric's cells, as regression detection uses.
-_PRECISION_ALPHA = 0.05
 
 
 def _provenance(bench_res: BenchResult) -> dict:
@@ -120,14 +118,18 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     """What one run's design can tell from repeat noise in each cell of the input grid.
 
     A cell is one point of the grid; its samples lie along ``repeat``. For each cell
-    with ``n >= 2`` finite samples the half-width is that of the two-sided Welch t
-    interval of the change in the cell mean against a rerun with the same ``n`` and
-    spread: ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``. It counts only the
-    noise between repeats in this run: an offset between runs (warm-up, machine
-    load) is not in it. It uses the conservative degrees of freedom
-    ``min(na, nb) - 1`` and a Bonferroni level over the ``k`` cells that hold a sample (a 5% false-alarm rate for the whole grid). A cell with
-    fewer than 2 samples has no estimate of its noise: it is not judged and has no
-    half-width. Returns ``None`` when *da* has no ``repeat`` dimension.
+    with :data:`~bencher.change_stats.MIN_SAMPLES` or more finite samples the
+    half-width is that of the two-sided Welch t interval of the change in the cell
+    mean against a rerun with the same ``n`` and spread
+    (:func:`~bencher.change_stats._welch_interval`, the interval that regression
+    detection and compare use): ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``. It
+    counts only the noise between repeats in this run: an offset between runs
+    (warm-up, machine load) is not in it. The level is Bonferroni over the ``k`` cells
+    that hold a sample. A cell with fewer samples has no estimate of its noise: it is
+    not judged and has no half-width. ``missing_samples`` counts the samples of the
+    measured cells that hold no finite value (a failed sample or a NaN result); a
+    cell with no sample at all was not run and adds none. Returns ``None`` when *da*
+    has no ``repeat`` dimension.
     """
     if "repeat" not in da.dims:
         return None
@@ -137,19 +139,20 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     finite = np.isfinite(values)
     counts = finite.sum(axis=1)
     cells = int((counts > 0).sum())
-    alpha = _PRECISION_ALPHA / max(cells, 1)
+    alpha = _CELL_ALPHA / max(cells, 1)
     judged = []
-    t_by_n: dict[int, float] = {}
     for index, (row, ok) in enumerate(zip(values, finite, strict=True)):
         n = int(ok.sum())
-        if n < 2:  # noqa: PLR2004 - two samples are the fewest that estimate the noise
+        if n < MIN_SAMPLES:
             continue
         # Scaled so that the squares in std() do not overflow for samples near 1e200.
         scale = float(np.abs(row[ok]).max()) or 1.0
         samples = row[ok] / scale
-        if n not in t_by_n:
-            t_by_n[n] = t_ppf(1.0 - alpha / 2.0, n - 1)
-        half = t_by_n[n] * float(samples.std(ddof=1)) * scale * math.sqrt(2.0 / n)
+        # The interval of the change against a rerun with the same n and spread.
+        interval = _welch_interval(samples, samples, alpha)
+        if interval is None:  # pragma: no cover - n >= MIN_SAMPLES gives an interval
+            continue
+        half = (interval[2] - interval[0]) * scale
         mean = float(samples.mean()) * scale
         # A mean inside its own half-width is zero within the noise: a percent of it
         # says nothing (1e-12 +- 1 would print 1e14 %).
@@ -159,10 +162,9 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     precision: dict = {
         "n_per_cell": int(occupied.min()) if cells else 0,
         "n_per_cell_max": int(occupied.max()) if cells else 0,
-        "failed_samples": int((~finite).sum()),
+        "missing_samples": int((~finite[counts > 0]).sum()),
         "cells": cells,
         "cells_not_judged": cells - len(judged),
-        "family_alpha": _PRECISION_ALPHA,
         "median_ci_half_width": None,
         "median_ci_half_width_percent": None,
         "worst_cell": None,

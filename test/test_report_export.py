@@ -378,7 +378,7 @@ def test_result_dict_reports_precision():
     assert precision["n_per_cell_max"] == 30
     assert precision["cells"] == 3
     assert precision["cells_not_judged"] == 0
-    assert precision["failed_samples"] == 0
+    assert precision["missing_samples"] == 0
     # A rerun of this design with the same n: Welch t, df n - 1, Bonferroni over 3 cells.
     theory = t_ppf(1 - 0.05 / (2 * 3), 29) * _Noisy.SIGMA * math.sqrt(2 / 30)
     assert precision["median_ci_half_width"] == pytest.approx(theory, rel=0.2)
@@ -429,7 +429,7 @@ def test_precision_of_a_zero_mean_metric_is_in_its_units():
     precision = _metric_precision(da)
     assert precision["cells"] == 2
     assert precision["cells_not_judged"] == 1
-    assert precision["failed_samples"] == 3
+    assert precision["missing_samples"] == 3
     assert precision["median_ci_half_width_percent"] is None
     assert precision["worst_cell"]["inputs"] == {"x": 0.0}
     line = _precision_line("y", precision, "m")
@@ -473,7 +473,7 @@ def test_precision_of_a_mean_near_zero_is_in_its_units():
 
 def test_precision_finds_t_once_per_sample_count(monkeypatch):
     """A t quantile costs ~0.3 ms, so 10000 cells with one n must not take 10000 of them."""
-    from bencher import report_export
+    from bencher import change_stats
 
     calls = []
 
@@ -481,7 +481,8 @@ def test_precision_finds_t_once_per_sample_count(monkeypatch):
         calls.append(df)
         return t_ppf(p, df)
 
-    monkeypatch.setattr(report_export, "t_ppf", counted)
+    monkeypatch.setattr(change_stats, "t_ppf", counted)
+    change_stats._t.cache_clear()
     rng = np.random.default_rng(0)
     values = rng.normal(10.0, 1.0, (200, 5))
     values[0, 4] = np.nan
@@ -545,3 +546,18 @@ def test_precision_line_writes_the_worst_cell_like_every_cell_label():
     line = _precision_line("y", precision)
     assert f"at {_cell_label({'x': 1.0})};" in line, line
     assert "at x=1;" in line, line
+
+
+def test_precision_counts_missing_samples_only_in_measured_cells():
+    """A cell that this run did not measure is padding: its NaN are no missing samples."""
+    values = np.array(
+        [[1.0, 2.0, np.nan], [3.0, 4.0, 5.0], [np.nan, np.nan, np.nan]]  # last: not run
+    )
+    da = xr.DataArray(values, dims=("x", "repeat"), coords={"x": [0.0, 1.0, 2.0]})
+    precision = _metric_precision(da)
+    assert precision is not None
+    assert precision["cells"] == 2
+    assert precision["missing_samples"] == 1
+    assert "failed_samples" not in precision
+    # The level is a constant of the package, not a property of this result.
+    assert "family_alpha" not in precision
