@@ -523,6 +523,39 @@ def test_bool_nan_and_negative_zero_points_run_and_stay_distinct():
     assert ds["out"].values.ravel().tolist() == [1.0, 0.0, 0.0]
 
 
+def test_a_bool_input_stays_a_real_bool_on_the_point_dim(tmp_path):
+    """``to_pandas()`` of a points result must give the real inputs back, so that the
+    table imports to the same labels. A bool input became the strings 'True'/'False'."""
+    points = [{"flag": True, "x": 0.5}, {"flag": False, "x": 0.5}]
+    res = _edge_bench().plot_sweep("bool", input_vars=[bn.PointsSweep(points)], result_vars=["out"])
+    ds = res.to_xarray()
+    assert ds["flag"].dtype == bool
+    assert ds["flag"].values.tolist() == [True, False]
+    df = res.to_pandas()
+    assert df["flag"].tolist() == [True, False]
+    assert all(type(v) is bool for v in df["flag"].tolist())
+    path = bn.save_result(res, tmp_path / "bool.pkl")
+    loaded = bn.load_result(path)
+    assert loaded.to_xarray()["flag"].values.tolist() == [True, False]
+
+
+def test_plots_report_and_history_work_with_a_bool_point_input(tmp_path):
+    pytest.importorskip("panel")
+    points = [{"flag": True, "x": 0.5}, {"flag": False, "x": 0.5}]
+    tag = f"points-bool-{uuid.uuid4().hex}"
+    for i in range(2):
+        res = _edge_bench(repeats=2, over_time=True, clear_history=(i == 0), run_tag=tag)
+        res = res.plot_sweep(
+            "bool", input_vars=[bn.PointsSweep(points)], result_vars=["out"], time_src=f"ev{i}"
+        )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert ds["flag"].values.tolist() == [True, False]
+    assert res.to_auto_plots() is not None
+    out = bn.render_report(bn.save_result(res, tmp_path / "bool.pkl"), tmp_path / "report")
+    assert out.stat().st_size > 0
+
+
 def test_one_point_list_runs():
     res = _bench().plot_sweep("one", input_vars=[bn.PointsSweep(POINTS[:1])], result_vars=["cost"])
     ds = res.to_xarray()
