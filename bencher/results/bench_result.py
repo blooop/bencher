@@ -191,7 +191,7 @@ class BenchResult(
                 message names the column.
             TypeError: a result var that is not a ``ResultFloat`` or ``ResultBool``.
         """
-        from bencher.results.points_result import _points_result
+        from bencher.results._points_result import _points_result
 
         return _points_result(df, input_vars, result_vars, bench_name=bench_name, title=title)
 

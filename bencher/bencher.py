@@ -2221,10 +2221,10 @@ class Bench(BenchPlotServer):
             return None
         import pandas as pd
 
-        from bencher.results.points_result import points_result
+        from bencher.results._points_result import _points_result
 
         try:
-            res = points_result(
+            res = _points_result(
                 pd.DataFrame(samples),
                 input_names,
                 result_vars,
