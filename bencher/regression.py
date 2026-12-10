@@ -1733,6 +1733,21 @@ def _check_cells(
         else:
             time_means = None
         moves: dict[str, _CellMove | None] = {}
+        for check_method, threshold in checks.items():
+            if check_method == "absolute" and direction == OptDir.none:
+                continue
+            if check_method not in _HISTORY_FREE_METHODS and time_means is None:
+                continue
+            key_method = "absolute" if check_method == "absolute" else "history"
+            if key_method not in moves:
+                moves[key_method] = _cell_move(
+                    check_method, current, hist_runs, threshold, direction, alpha
+                )
+        # A cell counts (regressed, or size not clear) only when its interval lies on
+        # the bad side; a check whose interval is missing can still leave it not judged.
+        # Skip the checks, the slow part on a large grid, when neither can happen.
+        if all(move is not None and not move.bad_side for move in moves.values()):
+            continue
         regressed = unjudged_firing = False
         unclear: tuple[RegressionResult, _CellMove] | None = None
         for check_method, threshold in checks.items():
@@ -1754,12 +1769,7 @@ def _check_cells(
             )
             if result is None:
                 continue
-            key_method = "absolute" if check_method == "absolute" else "history"
-            if key_method not in moves:
-                moves[key_method] = _cell_move(
-                    check_method, current, hist_runs, threshold, direction, alpha
-                )
-            move = moves[key_method]
+            move = moves["absolute" if check_method == "absolute" else "history"]
             if not result.regressed:
                 # The interval clears 0 but the mean does not clear the margin: a
                 # change whose size the data cannot pin down.
