@@ -812,8 +812,10 @@ def category_table(name: str, units: str | None, plan: CategoryTable) -> str:
     metric = f"{name} ({units})" if units else name
     lines = [
         f"**{_cell(metric)}** by {_cell(plan.input_name)}: before vs after",
-        "*Each 95% CI is for its row alone. The worst-cell line corrects for the number"
-        " of cells, so its interval is wider and its word can differ.*",
+        (
+            "*Each 95% CI is for its row alone. The worst-cell line corrects for the number"
+            " of cells, so its interval is wider and its word can differ.*"
+        ),
         "",
         f"| {_cell(plan.input_name)} | before | after | change | 95% CI (this row alone) |",
         "| --- | ---: | ---: | ---: | --- |",
