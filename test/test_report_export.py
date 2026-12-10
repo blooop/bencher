@@ -469,3 +469,33 @@ def test_precision_of_a_mean_near_zero_is_in_its_units():
     assert precision["median_ci_half_width_percent"] is None
     line = _precision_line("y", precision, "m")
     assert "%" not in line.split(";")[1], line
+
+
+def test_precision_finds_t_once_per_sample_count(monkeypatch):
+    """A t quantile costs ~0.3 ms, so 10000 cells with one n must not take 10000 of them."""
+    import bencher.report_export as report_export
+
+    calls = []
+
+    def counted(p, df):
+        calls.append(df)
+        return t_ppf(p, df)
+
+    monkeypatch.setattr(report_export, "t_ppf", counted)
+    rng = np.random.default_rng(0)
+    values = rng.normal(10.0, 1.0, (200, 5))
+    values[0, 4] = np.nan
+    precision = _metric_precision(_cells(values))
+    assert precision["cells"] == 200
+    assert sorted(calls) == [3, 4]
+
+
+def test_sweep_with_info_logging_off_skips_precision(monkeypatch, caplog):
+    import bencher.report_export as report_export
+
+    def fail(_da):
+        raise AssertionError("precision computed with INFO logging off")
+
+    monkeypatch.setattr(report_export, "_metric_precision", fail)
+    with caplog.at_level(logging.WARNING, logger="bencher.bencher"):
+        _collect_noisy(repeats=3)

@@ -125,12 +125,15 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     cells = int((counts > 0).sum())
     alpha = _PRECISION_ALPHA / max(cells, 1)
     judged = []
+    t_by_n: dict[int, float] = {}
     for index, (row, ok) in enumerate(zip(values, finite, strict=True)):
         n = int(ok.sum())
         if n < 2:  # noqa: PLR2004 - two samples are the fewest that estimate the noise
             continue
         samples = row[ok]
-        half = t_ppf(1.0 - alpha / 2.0, n - 1) * float(samples.std(ddof=1)) * math.sqrt(2.0 / n)
+        if n not in t_by_n:
+            t_by_n[n] = t_ppf(1.0 - alpha / 2.0, n - 1)
+        half = t_by_n[n] * float(samples.std(ddof=1)) * math.sqrt(2.0 / n)
         mean = float(samples.mean())
         # A mean inside its own half-width is zero within the noise: a percent of it
         # says nothing (1e-12 +- 1 would print 1e14 %).

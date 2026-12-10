@@ -98,6 +98,8 @@ WARM_STARTED = "bencher_warm_started"
 
 def _log_precision(bench_res: BenchResult) -> None:
     """Log, per scalar metric, the per-cell n and the change one cell can tell from noise."""
+    if not logger.isEnabledFor(logging.INFO):
+        return
     from bencher.report_export import _metric_precision, _precision_line, _snapshot_ds
 
     ds = _snapshot_ds(bench_res)
