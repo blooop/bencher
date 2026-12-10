@@ -58,6 +58,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   one run. With `include_series=True` it writes the `*.summary.json` that the scorecard
   (`bencher.scorecard.generate_scorecard`) renders into a health page for people; read
   the JSON yourself.
+- A light install cannot save or show the HTML report; bencher says so before the sweep
+  starts.
 
 ## Rules for every benchmark
 

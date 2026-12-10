@@ -408,3 +408,56 @@ def test_every_package_a_core_import_needs_is_declared(tmp_path, core_env):
         if not {canonicalize_name(d) for d in dists} & closure
     }
     assert not undeclared, f"declare these in [project].dependencies: {undeclared}"
+
+
+REPORT_PROBE = textwrap.dedent(
+    """
+    import sys
+
+    import bencher as bn
+
+
+    class Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            print("WORKER-CALL", file=sys.stderr, flush=True)
+            self.y = self.x
+
+
+    def example(run_cfg=None):
+        bench = bn.Bench("core_report", Cfg(), run_cfg=run_cfg)
+        bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+        return bench
+
+
+    bn.run(example, {kwargs})
+    """
+)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        "save=True, show=False",
+        "save=False, show='html'",
+        # bn.run shows after the sampling context exits, outside BenchRunner.run.
+        "show='html', sampling_context=__import__('contextlib').nullcontext()",
+    ],
+)
+def test_a_run_that_asks_for_the_report_warns_before_the_sweep(tmp_path, core_env, kwargs):
+    """The report needs the full install; say so before the sweep, not after it."""
+    # BROWSER=true: should the run get as far as opening a browser, it opens none.
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    warning = proc.stderr.find(f"report needs `{FULL_INSTALL_COMMAND}`")
+    assert warning != -1, proc.stderr
+    assert warning < proc.stderr.index("WORKER-CALL"), proc.stderr
+
+
+def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env):
+    probe = REPORT_PROBE.format(kwargs="save=False, show=False")
+    proc = _run([sys.executable, "-c", probe], tmp_path, core_env)
+    assert proc.returncode == 0, proc.stderr
+    assert "report needs" not in proc.stderr, proc.stderr

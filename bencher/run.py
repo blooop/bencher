@@ -160,7 +160,11 @@ def run(
     Returns:
         list[BenchCfg]: A list of benchmark configuration objects with results.
     """
-    from bencher.bench_runner import BenchRunner, _resolve_cache_samples
+    from bencher.bench_runner import (
+        BenchRunner,
+        _resolve_cache_samples,
+        _warn_if_report_needs_full_install,
+    )
     from bencher.utils import normalize_subsampling_divisions_kwargs
 
     subsampling_divisions, max_subsampling_divisions, _ = normalize_subsampling_divisions_kwargs(
@@ -249,6 +253,8 @@ def run(
             # Default path — behavior is identical to the original implementation.
             results = br.run(show=show, **_run_kwargs)
         else:
+            # br.run below sees show=False, so it cannot warn about the show.
+            _warn_if_report_needs_full_install(save=False, show=show)
             # Wrap only the sampling phase so __exit__ runs before the server starts.
             # save/publish happen inside br.run(show=False, ...) and therefore execute
             # while the context is still active.
