@@ -8,6 +8,7 @@ per-sweep summaries an operator or an agent reads.
 import logging
 
 import bencher as bn
+from bencher.job import FutureCache, Job
 
 
 class _Noisy(bn.ParametrizedSweep):
@@ -43,3 +44,21 @@ def test_cache_hits_do_not_scale_with_samples(caplog):
     few = _info_records(caplog, samples=5, cache_samples=True)
     many = _info_records(caplog, samples=50, cache_samples=True)
     assert len(many) == len(few), [r.getMessage() for r in many]
+
+
+def _double(x: float) -> dict:
+    return {"y": x * 2.0}
+
+
+def test_cache_hit_without_prefetch_is_not_info(caplog, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cache = FutureCache(overwrite=False, cache_name="hit_log")
+    job = Job(job_id="hit_log:1", function=_double, job_args={"x": 1.0})
+    cache.submit(job).result()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="bencher"):
+        res = cache.submit(job).result()
+    cache.close()
+    assert res == {"y": 2.0}
+    assert cache.worker_cache_call_count == 1
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.INFO] == []
