@@ -138,10 +138,10 @@ class BenchRunCfg(BenchPlotSrvCfg):
         # Or set an exact sample count directly:
         run_cfg = BenchRunCfg(samples_per_var=20)
 
-    Subsampling Divisions-to-samples mapping
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    .. rubric:: Subsampling Divisions-to-samples mapping
+
     ========= ======= ========= ======= ========= =======
-    Subsampling Divisions  Samples Subsampling Divisions  Samples Subsampling Divisions  Samples
+    Divisions Samples Divisions Samples Divisions Samples
     ========= ======= ========= ======= ========= =======
     1         1       5         9       9         129
     2         2       6         17      10        257
@@ -162,8 +162,9 @@ class BenchRunCfg(BenchPlotSrvCfg):
                                    every time it is called
         clear_history (bool): Clear historical results
         max_time_events (int): Maximum number of over_time events to retain. None means unlimited.
-        max_slider_points (int): Maximum time points in the over_time slider. Defaults to 10,
-                                None means all.
+        max_slider_points (int): Maximum time points in the over_time slider, and in the
+                                image, video, rerun and other pane over_time layouts.
+                                Defaults to 10, None means all.
         show_aggregated_time_tab (bool): Show the aggregated tab for over_time plots.
                                         Defaults to False.
         show_aggregate_plots (bool): Show aggregated BandResult plots when aggregate is set.
@@ -484,7 +485,8 @@ class BenchRunCfg(BenchPlotSrvCfg):
         10,
         bounds=(2, None),
         allow_None=True,
-        doc="Maximum number of time points shown in the over_time slider. "
+        doc="Maximum number of time points shown in the over_time slider, and in the "
+        "over_time layouts of pane results (images, videos, rerun, strings, datasets). "
         "Evenly subsampled (first and last always included). "
         "The aggregated tab still uses all data. "
         "Defaults to 10 to cap embed cost. Set to None for no subsampling.",
@@ -816,8 +818,7 @@ class BenchCfg(BenchRunCfg):
             * ``only_plot=True`` forces ``cache_results=True``, and turns a cache
               miss into ``FileNotFoundError`` instead of a re-run.
 
-        Per-sample cache (``cache_samples``, ``overwrite_sample_cache``,
-        ``clear_sample_cache``):
+        Per-sample cache (``cache_samples``, ``overwrite_sample_cache``, ``clear_sample_cache``):
             * Independent of the benchmark-level cache: this one caches individual
               benchmark-function calls rather than the finished result.
             * With ``cache_samples=False`` no sample cache is opened at all, so

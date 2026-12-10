@@ -103,6 +103,7 @@ def run(
     are the in-process seam.
 
     Handles three cases:
+
     1. Callable (e.g. ``bn.run(example_fn)``) — wraps in BenchRunner.
     2. ParametrizedSweep subclass (e.g. ``bn.run(SimpleFloat)``) — instantiates, calls
        ``to_bench()`` + ``plot_sweep()``.
