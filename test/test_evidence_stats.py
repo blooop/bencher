@@ -608,7 +608,7 @@ def test_the_radar_front_matter_keeps_the_curves_readable_in_dark_mode():
     assert re.search(r"^  graticule polygon$", body, re.MULTILINE)
 
 
-# --- _cell_changes: one record per shared input cell ---------------------------------
+# --- _cell_changes: one record per candidate input cell ------------------------------
 
 
 def _cells_da(values, xs=(0, 1, 2)) -> xr.DataArray:
@@ -648,10 +648,14 @@ def test_a_move_inside_the_margin_is_unchanged():
     assert cells[1]["ci_low"] > 0  # clear of 0, but inside the ±10% margin
 
 
-def test_cell_changes_keeps_shared_cells_only():
+def test_cell_changes_lists_each_candidate_cell_and_drops_baseline_only_cells():
+    # m counts the cells with a candidate sample, so the list holds each of them.
     base = _cells_da(_STEADY, xs=(0, 1, 2))
     cand = _cells_da(_STEADY, xs=(1, 2, 3))
-    assert [c["inputs"]["x"] for c in _cell_changes(base, cand, "minimize", 10.0)] == [1, 2]
+    cells = _cell_changes(base, cand, "minimize", 10.0)
+    assert [c["inputs"]["x"] for c in cells] == [1, 2, 3]
+    assert [c["verdict"] for c in cells] == ["unchanged", "unchanged", "not judged"]
+    assert (cells[2]["n_baseline"], cells[2]["baseline_mean"]) == (0, None)
 
 
 def test_one_sample_on_each_side_is_not_judged():

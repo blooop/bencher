@@ -601,3 +601,17 @@ def test_the_first_line_counts_cells_per_metric_when_two_metrics_share_a_grid():
 def test_the_first_line_says_cells_for_one_metric():
     lines = bn.evidence_markdown(*_pair_sides(_B_UP, "one", metrics=("cost",))).splitlines()
     assert "1 regressed (1 of 4 cells)" in lines[0]
+
+
+def test_a_cell_only_the_candidate_holds_is_listed_as_not_judged():
+    obj = Pair.param.obj
+    inputs = ([obj.with_sample_values(["a", "b", "c"])], [obj])
+    base, cand = _pair_sides(_B_UP, "cand_only", inputs=inputs, metrics=("cost",))
+    metric = bn.compare_results(base, cand)["metrics"][0]
+    assert [c["inputs"]["obj"] for c in metric["cells"]] == ["a", "b", "c", "d"]
+    only = metric["cells"][3]
+    assert (only["n_baseline"], only["verdict"]) == (0, "not judged")
+    assert (metric["cells_total"], metric["cells_not_judged"]) == (4, 1)
+    # m counts the 4 cells with a candidate sample, and each cell's interval uses it.
+    assert [c["ci_level"] for c in metric["cells"]] == pytest.approx([1 - 0.05 / 4] * 4)
+    assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [{"obj": "b"}]

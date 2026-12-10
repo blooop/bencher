@@ -31,7 +31,7 @@ with a fixed seed, so the same data give the same record every time.
 * ``"not comparable"`` -- the sides swept different inputs or share no input point;
   ``reason`` says which.
 
-``_cell_changes`` gives each shared input cell its own record: the change of the
+``_cell_changes`` gives each input cell with a candidate sample its own record: the change of the
 cell mean with a t interval at the family-wise level that regression detection uses
 for the cells (``1 - 0.05/m`` over the ``m`` cells, Bonferroni), and the cell's
 verdict by the same rule. So the interval a reader sees is the one behind the
@@ -389,7 +389,7 @@ def _cell_verdict(
 def _cell_changes(
     base: xr.DataArray, cand: xr.DataArray, direction: str, margin_percent: float
 ) -> list[dict]:
-    """One record for each input cell both sides swept: the change, its interval and n.
+    """One record for each input cell with a candidate sample: the change, its CI and n.
 
     Each record has ``inputs`` (the cell's input values), ``n_baseline`` and
     ``n_candidate`` (finite repeats), ``baseline_mean``, ``mean_diff`` (candidate -
@@ -428,7 +428,9 @@ def _cell_changes(
 
     import xarray as xr
 
-    base, cand = xr.align(base, cand, join="inner", exclude=["repeat"])
+    # Every cell with a candidate sample counts in m, so each one gets a record; a
+    # cell the baseline lacks has no baseline sample and is not judged.
+    base, cand = xr.align(base, cand, join="right", exclude=["repeat"])
     stacked_base = base.transpose(*dims, "repeat").stack(_cell=dims)
     stacked_cand = cand.transpose(*dims, "repeat").stack(_cell=dims)
     index = stacked_cand.indexes["_cell"]
