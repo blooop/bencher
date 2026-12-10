@@ -714,7 +714,11 @@ class Bench(BenchPlotServer):
             input_vars_in,
             const_vars_in,
             explicit_const=const_vars is not None,
-            worker_class_instance=self.worker_class_instance,
+            input_cfg=(
+                self.worker_class_instance
+                if self.worker_class_instance is not None
+                else self.worker_input_cfg
+            ),
         )
 
         if title is None:

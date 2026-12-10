@@ -195,7 +195,7 @@ def resolve_point_inputs(
     const_vars: list[list],
     *,
     explicit_const: bool,
-    worker_class_instance: ParametrizedSweep | None,
+    input_cfg: ParametrizedSweep | type[ParametrizedSweep] | None,
 ) -> list[list]:
     """Check the keys of every :class:`PointsSweep` and drop them from the constants.
 
@@ -203,8 +203,10 @@ def resolve_point_inputs(
     point at the default. Such defaults are dropped. A clash that the caller wrote is an
     error: a point key that is also another input variable, a key in two points
     sweeps, a key that the caller passed in ``const_vars``, or a key that is not an
-    input of the worker class. The name of a points sweep must not be an input
-    variable, an input of the worker class, or a key in ``const_vars``.
+    input of ``input_cfg``. The name of a points sweep must not be an input
+    variable, an input of ``input_cfg``, or a key in ``const_vars``. ``input_cfg`` is
+    the worker class instance, or for a function worker its input config class; it
+    also gives each point key its units.
 
     Returns:
         The constants with the point keys removed.
@@ -219,10 +221,9 @@ def resolve_point_inputs(
         return const_vars
     other_inputs = {iv.name for iv in input_vars if not isinstance(iv, PointsSweep)}
     worker_inputs = (
-        {p.name: p for p in worker_class_instance.get_inputs_only()}
-        if worker_class_instance is not None
-        else None
+        {p.name: p for p in input_cfg.get_inputs_only()} if input_cfg is not None else None
     )
+    cfg_name = input_cfg.__name__ if isinstance(input_cfg, type) else type(input_cfg).__name__
     const_names = {cv[0].name for cv in const_vars}
     owner: dict[str, str] = {}
     for ps in points_sweeps:
@@ -234,7 +235,7 @@ def resolve_point_inputs(
         if worker_inputs is not None and ps.name in worker_inputs:
             raise ValueError(
                 f"Points sweep name '{ps.name}' is also an input of "
-                f"{type(worker_class_instance).__name__}. Give the points sweep another name."
+                f"{cfg_name}. Give the points sweep another name."
             )
         if ps.name in const_names:
             raise ValueError(
@@ -257,7 +258,7 @@ def resolve_point_inputs(
                 if key not in worker_inputs:
                     raise ValueError(
                         f"Point key '{key}' is not an input of "
-                        f"{type(worker_class_instance).__name__}; its inputs are "
+                        f"{cfg_name}; its inputs are "
                         f"{sorted(worker_inputs)}"
                     )
                 units = getattr(worker_inputs[key], "units", None)

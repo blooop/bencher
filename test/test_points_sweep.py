@@ -201,6 +201,30 @@ def test_unknown_key_raises():
         )
 
 
+def _two_inputs_fn(cfg):
+    return {"cost": cfg.a + cfg.b}
+
+
+def _fn_bench():
+    return bn.Bench("fn", _two_inputs_fn, TwoInputs, run_cfg=bn.BenchRunCfg(auto_plot=False))
+
+
+def test_function_worker_takes_units_from_its_input_cfg():
+    res = _fn_bench().plot_sweep(
+        "pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=[TwoInputs.param.cost]
+    )
+    assert res.to_xarray()["a"].attrs.get("units") == "m"
+
+
+def test_function_worker_unknown_key_raises():
+    with pytest.raises(ValueError, match="'nope' is not an input of TwoInputs"):
+        _fn_bench().plot_sweep(
+            "pts",
+            input_vars=[bn.PointsSweep([{"a": 0.1, "nope": 1}])],
+            result_vars=[TwoInputs.param.cost],
+        )
+
+
 def test_key_that_is_also_an_input_variable_raises():
     with pytest.raises(ValueError, match="'a' is also an input variable"):
         _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS), "a"], result_vars=["cost"])
