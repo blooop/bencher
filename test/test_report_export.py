@@ -473,7 +473,7 @@ def test_precision_of_a_mean_near_zero_is_in_its_units():
 
 def test_precision_finds_t_once_per_sample_count(monkeypatch):
     """A t quantile costs ~0.3 ms, so 10000 cells with one n must not take 10000 of them."""
-    import bencher.report_export as report_export
+    from bencher import report_export
 
     calls = []
 
@@ -491,7 +491,7 @@ def test_precision_finds_t_once_per_sample_count(monkeypatch):
 
 
 def test_sweep_with_info_logging_off_skips_precision(monkeypatch, caplog):
-    import bencher.report_export as report_export
+    from bencher import report_export
 
     def fail(_da):
         raise AssertionError("precision computed with INFO logging off")
