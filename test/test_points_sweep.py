@@ -157,6 +157,11 @@ def test_bad_points_raise(points, error, match):
         bn.PointsSweep(points)
 
 
+def test_a_non_str_key_raises_a_type_error_that_names_it():
+    with pytest.raises(TypeError, match="key 1 "):
+        bn.PointsSweep([{1: 0.5}])
+
+
 def test_unknown_key_raises():
     with pytest.raises(ValueError, match="'nope' is not an input of TwoInputs"):
         _bench().plot_sweep(

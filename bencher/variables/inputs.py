@@ -595,6 +595,11 @@ class PointsSweep(SweepSelector):
         for p in points:
             if not isinstance(p, Mapping) or len(p) == 0:
                 raise TypeError(f"Each point must be a non-empty dict of inputs, got {p!r}")
+            for k in p:
+                if not isinstance(k, str):
+                    raise TypeError(
+                        f"Point key {k!r} is a {type(k).__name__}; each key must be a str"
+                    )
         keys = [str(k) for k in points[0]]
         if name in keys:
             raise ValueError(f"A point key may not equal the sweep name '{name}'")
