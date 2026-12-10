@@ -192,6 +192,6 @@ def test_regressed_cell_under_clean_pool_shows_as_that_cell(tmp_path):
     (record,) = discover_summaries(tmp_path, config)
     shown = build_cell(record, "cost", config)
     assert shown["verdict"] == "regressed"
-    assert shown["change_str"] == "+28.5% @ obj=mug, speed=2.0"
-    assert shown["tooltip"].startswith("cost @ obj=mug, speed=2.0 · ")
+    assert shown["change_str"] == "+28.5% @ obj=mug, speed=2"
+    assert shown["tooltip"].startswith("cost @ obj=mug, speed=2 · ")
     assert "baseline 12.09 s" in shown["tooltip"]
