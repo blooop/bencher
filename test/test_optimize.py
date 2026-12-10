@@ -1215,6 +1215,22 @@ class TestOptimizeResultSamples:
         ds = opt.result.to_xarray()
         assert int(ds["loss"].notnull().sum()) == len(calls)
 
+    def test_a_bool_result_is_kept_as_0_or_1(self):
+        class WithBool(bn.ParametrizedSweep):
+            x = bn.FloatSweep(default=0, bounds=[0, 2])
+            loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+            small = bn.ResultBool(direction=bn.OptDir.none)
+
+            def benchmark(self):
+                self.loss = self.x
+                self.small = self.x < 1
+
+        bench = bn.Bench("opt_points_bool", WithBool(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=4, sampler=_seeded_sampler(), plot=False)
+        assert opt.result is not None
+        ds = opt.result.to_xarray()
+        assert (ds["small"] == (ds["x"] < 1)).all()
+
     def test_no_trial_gives_no_result(self):
         bench = bn.Bench("opt_points_empty", Sphere(), run_cfg=_no_cache_run_cfg())
         opt = bench.optimize(n_trials=0, plot=False)

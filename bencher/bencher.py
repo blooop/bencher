@@ -2304,6 +2304,8 @@ class Bench(BenchPlotServer):
         sample cache on, a job the study already ran reads that sample back, so it
         gives no second row.
         """
+        import numpy as np
+
         recorded: set[str] = set()
 
         def run(trial: optuna.trial.Trial, job_args: dict, rep: int) -> dict:
@@ -2315,7 +2317,14 @@ class Bench(BenchPlotServer):
                 recorded.add(key)
             if samples is not None:
                 row = dict(job_args)
-                row.update({n: result_dict.get(n) for n in sample_names})
+                # A table column of a ResultBool holds 0 or 1, as a sweep stores it.
+                row.update(
+                    {
+                        n: float(v) if isinstance(v, bool | np.bool_) else v
+                        for n in sample_names
+                        for v in [result_dict.get(n)]
+                    }
+                )
                 samples.append(row)
             return result_dict
 
