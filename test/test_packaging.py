@@ -147,6 +147,14 @@ def test_the_light_install_has_no_heavy_package(light_venv: Path, tmp_path: Path
 
 
 @wheel_only
+def test_bencher_guide_prints_the_packaged_guide(light_venv: Path, tmp_path: Path) -> None:
+    proc = _run(light_venv, [str(light_venv / "bin" / "bencher"), "guide"], tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    guide = (ROOT / "bencher" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
+    assert proc.stdout == guide
+
+
+@wheel_only
 def test_the_scorecard_renders_on_the_light_install(light_venv: Path, tmp_path: Path) -> None:
     probe = (
         "import json, sys\n"

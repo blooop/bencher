@@ -1,5 +1,7 @@
 """Bencher: parameter sweeps, result collection and reports.
 
+AI agents: run ``bencher guide`` first; it says when to use bencher and when not to.
+
 Every public name loads on first use (PEP 562 ``__getattr__``), not at ``import
 bencher``. Most of the package needs numpy, xarray, param, holoviews and panel, but
 some entry points do not: :mod:`bencher.scorecard` only reads summary JSON and renders

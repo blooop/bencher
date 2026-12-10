@@ -13,6 +13,16 @@
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.13%20%7C%203.14-blue)](https://www.python.org/downloads/)
 [![Pixi Badge](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json)](https://pixi.sh)
 
+## For AI agents
+
+Run `bencher guide` first. It prints [bencher/AGENT_GUIDE.md](bencher/AGENT_GUIDE.md): when to use bencher and when not to.
+
+- Use bencher for a result that will be run again, compared over time, or shown to people.
+- For a one-off question, use your own tools on the result's xarray dataset (`res.to_xarray()`).
+- Keep the Cartesian grid for grid-shaped questions; use `bench.optimize()` or `bn.sprt()` for search and flaky tests.
+- Read text output: `bencher ab`, `bencher compare --markdown`, claims and `result.json`.
+- Set `repeats` for a function with noise; one sample is not a result.
+
 ## Getting Started
 
 Bencher sweeps a function across the [Cartesian product](https://en.wikipedia.org/wiki/Cartesian_product)

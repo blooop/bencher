@@ -55,3 +55,21 @@ html_extra_path = ["_extra"] if _extra_dir.is_dir() else []
 
 autoapi_dirs = ["../bencher"]
 autoapi_ignore = ["*example_*", "*example*", "*experimental*"]
+
+
+# -- llms.txt ------------------------------------------------------------------
+# Serve the agent guide as llms.txt at the root of the built site. It is copied at
+# build time from the one source, bencher/AGENT_GUIDE.md, which also ships in the
+# wheel and prints with `bencher guide`.
+_AGENT_GUIDE = Path(__file__).parent.parent / "bencher" / "AGENT_GUIDE.md"
+
+
+def _write_llms_txt(app, exception):
+    if exception is None and app.builder.format == "html":
+        (Path(app.outdir) / "llms.txt").write_text(
+            _AGENT_GUIDE.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+
+
+def setup(app):
+    app.connect("build-finished", _write_llms_txt)
