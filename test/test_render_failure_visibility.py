@@ -240,6 +240,14 @@ def _good_plot_callback(_res):
     return pn.pane.Markdown("GOOD_PLOT_CALLBACK")
 
 
+_LATER_CALLS: list[int] = []
+
+
+def _later_plot_callback(_res):
+    _LATER_CALLS.append(1)
+    return pn.pane.Markdown("LATER_PLOT_CALLBACK")
+
+
 class TestPlotCallbackFailureIsVisible(unittest.TestCase):
     """A raising ``plot_callbacks`` entry must not abort a sweep after sampling."""
 
@@ -274,12 +282,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
     def test_warning_as_error_still_runs_every_callback(self):
         # Under `-W error` the warning must still raise, but only after every
         # callback has run and every failure pane has been built.
-        later_calls = []
-
-        def _later_plot_callback(_res):
-            later_calls.append(1)
-            return pn.pane.Markdown("LATER_PLOT_CALLBACK")
-
+        _LATER_CALLS.clear()
         bench = bn.Bench("plot_callback_failure_strict", _CountingSweep())
         res = bench.plot_sweep(
             "cb_strict",
@@ -301,7 +304,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
             pytest.raises(RenderFailedWarning, match="bad plot callback"),
         ):
             res.plot()
-        assert later_calls == [1], "a callback after the failed one must still run"
+        assert _LATER_CALLS == [1], "a callback after the failed one must still run"
         assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
 
 
