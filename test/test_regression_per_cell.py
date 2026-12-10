@@ -347,3 +347,14 @@ def test_the_report_subtitle_counts_metrics_not_cell_records():
     section = BenchResult._regression_section(stub)
     assert "1 of 1 metric(s) regressed" in section[0].object
 
+
+def test_one_sample_before_uses_the_spread_of_the_current_samples():
+    from bencher.change_stats import _welch_interval
+
+    before = np.array([10.0])
+    after = np.array([11.0, 12.0, 13.0])  # mean 12, sample variance 1
+    diff, low, high = _welch_interval(before, after, 0.05)
+    half = _t_quantile(0.975, 2) * np.sqrt(1.0 * (1.0 / 3 + 1.0))  # df = 3 - 1
+    assert diff == pytest.approx(2.0)
+    assert (low, high) == pytest.approx((2.0 - half, 2.0 + half))
+    assert half == pytest.approx(4.303 * np.sqrt(4.0 / 3.0), rel=1e-3)
