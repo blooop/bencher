@@ -264,7 +264,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         texts = _pane_texts(plotted)
         joined = "\n".join(texts)
         assert "failed to render" in joined
-        assert "_raising_plot_callback" in joined
+        assert "Plot callback '_raising_plot_callback' failed to render" in joined
         assert "bad plot callback" in joined
         assert "GOOD_PLOT_CALLBACK" in texts
 
