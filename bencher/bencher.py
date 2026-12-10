@@ -1707,7 +1707,9 @@ class Bench(BenchPlotServer):
 
         if plot and self.results:
             for res in self.results:
-                self.report.append_to_result(res, res.to_optuna_plots())
+                # A samples result is a points result: it cannot become a study.
+                if not any(res is o for o in self._optimize_sample_results):
+                    self.report.append_to_result(res, res.to_optuna_plots())
 
         return result
 
@@ -2218,6 +2220,7 @@ class Bench(BenchPlotServer):
             # failed (e.g. an input a point cannot hold). Say so, do not lose the study.
             logger.warning("optimize: could not keep the samples as a result: %s", e)
             return None
+        res.bench_cfg.plot_callbacks = self.plot_callbacks or [BenchResult.to_auto_plots]
         if plot and PLOTTING_INSTALLED:
             self._append_to_report(res)
         else:

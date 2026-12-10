@@ -1203,3 +1203,6 @@ class TestOptimizeResultSamples:
         bench = bn.Bench("opt_points_plot", Sphere(), run_cfg=_no_cache_run_cfg())
         opt = bench.optimize(n_trials=3, sampler=_seeded_sampler(), plot=True)
         assert opt.result in bench.results
+        tab = bench.report._tab_for_result(opt.result)
+        assert tab is not None
+        assert "cannot become an Optuna study" not in repr(bench.report.pane)
