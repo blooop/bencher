@@ -60,7 +60,7 @@ from bencher.change_stats import (
 )
 from bencher.claims import Claim, Threshold, Within
 from bencher.report_export import _snapshot_ds, compare_results
-from bencher.verdict import _cell_label
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -803,12 +803,21 @@ def _ci_cell(change: dict) -> str:
 
 
 def category_table(name: str, units: str | None, plan: CategoryTable) -> str:
-    """A Markdown table: one row per category, with the change and its 95% CI."""
+    """A Markdown table: one row per category, with the change and its 95% CI.
+
+    The CI is for one row alone. The worst-cell line uses an interval corrected for
+    the number of cells, so it can be wider and give the same cell another word; the
+    line under the title says so.
+    """
     metric = f"{name} ({units})" if units else name
     lines = [
         f"**{_cell(metric)}** by {_cell(plan.input_name)}: before vs after",
+        (
+            "*Each 95% CI is for its row alone. The worst-cell line corrects for the number"
+            " of cells, so its interval is wider and its word can differ.*"
+        ),
         "",
-        f"| {_cell(plan.input_name)} | before | after | change | 95% CI |",
+        f"| {_cell(plan.input_name)} | before | after | change | 95% CI (this row alone) |",
         "| --- | ---: | ---: | ---: | --- |",
     ]
     lines.extend(
@@ -1301,15 +1310,33 @@ PNG_URL_BASE_DEPRECATED = (
 
 
 def _summary(comparison: dict) -> str:
-    """The verdict line: metric counts, the regressed cells, and the margin."""
+    """The verdict line: metric counts, then cell counts, and the margin.
+
+    The first counts are metrics and the second are cells, and each says so, so a
+    count of metrics never reads as a count of cells.
+    """
     counts = comparison["summary"]
     metrics = comparison["metrics"]
-    regressed = f"{counts['regressed']} regressed"
+    parts = [
+        f"{counts['improved']} improved",
+        f"{counts['regressed']} regressed",
+        f"{counts['unchanged']} unchanged",
+    ]
+    if unclear := counts.get(CHANGED_SIZE_NOT_CLEAR, 0):
+        parts.append(f"{unclear} changed (size not clear)")
+    text = "metrics: " + ", ".join(parts)
     # Each metric judges each cell, so with two metrics a cell gives two cell results.
     unit = "cell results" if sum(bool(m.get("cells_total")) for m in metrics) > 1 else "cells"
+    cell_parts = []
     if total := sum(m.get("cells_total", 0) for m in metrics):
         cells = sum(m.get("cells_regressed", 0) for m in metrics)
-        regressed += f" ({cells} of {total} {unit})"
+        cell_parts.append(f"{cells} of {total} regressed")
+    if unclear_cells := sum(m.get("cells_size_unclear", 0) for m in metrics):
+        cell_parts.append(f"{unclear_cells} size not clear")
+    if not_judged := sum(m.get("cells_not_judged", 0) for m in metrics):
+        cell_parts.append(f"{not_judged} not judged")
+    if cell_parts:
+        text += f"; {unit}: " + ", ".join(cell_parts)
     margins = sorted(
         {
             m["change"]["equivalence_percent"]
@@ -1317,12 +1344,10 @@ def _summary(comparison: dict) -> str:
             if m.get("change", {}).get("equivalence_percent") is not None
         }
     )
-    margin = f", margin {'/'.join(f'±{_num(v)}%' for v in margins)}" if margins else ""
-    not_judged = sum(m.get("cells_not_judged", 0) for m in metrics)
-    not_judged_text = f", {not_judged} {unit} not judged" if not_judged else ""
+    if margins:
+        text += f"; margin {'/'.join(f'±{_num(v)}%' for v in margins)}"
     return (
-        f"**bencher A/B:** {counts['improved']} improved, {regressed}, "
-        f"{counts['unchanged']} unchanged{margin}{not_judged_text} — baseline "
+        f"**bencher A/B:** {text} — baseline "
         f"{_revision(comparison['baseline'])} → candidate {_revision(comparison['candidate'])}"
     )
 
@@ -1340,12 +1365,18 @@ def _worst_cell_line(metric: dict) -> str | None:
         return None
     sign = {"minimize": 1.0, "maximize": -1.0}.get(metric["direction"])
 
-    def badness(c: dict) -> tuple[bool, bool, float]:
-        # A regressed cell outranks a bigger move the noise leaves unjudged; a cell
+    def badness(c: dict) -> tuple[bool, bool, bool, float]:
+        # A regressed cell, then a cell whose size is not clear, outranks a bigger
+        # move the noise leaves unjudged; a cell
         # with a zero baseline has no percent change, so it ranks only by its verdict.
         pct = c["change_percent"]
         move = 0.0 if pct is None else (pct * sign if sign is not None else abs(pct))
-        return c["verdict"] == REGRESSED, pct is not None, move
+        return (
+            c["verdict"] == REGRESSED,
+            c["verdict"] == CHANGED_SIZE_NOT_CLEAR,
+            pct is not None,
+            move,
+        )
 
     worst = max(judged, key=badness)
     if worst["change_percent"] is None:
@@ -1361,6 +1392,8 @@ def _worst_cell_line(metric: dict) -> str | None:
             f"{worst['ci_level'] * 100:.4g}% CI [{worst['ci_low'] * scale:+.1f}%, "
             f"{worst['ci_high'] * scale:+.1f}%]"
         )
+    if worst.get("noise"):
+        change += f", {worst['noise']}"
     return (
         f"worst cell: {_where(worst['inputs'])} {change}, "
         f"n={worst['n_baseline']}/{worst['n_candidate']}"
