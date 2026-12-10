@@ -115,9 +115,12 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 
 - The sweep is one dimension, `point`. Its coordinate is a label per point
   (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
-- The worker receives the real inputs. The sample cache is keyed on them, so a points
-  sweep and a grid sweep share cache entries, and two lists share the points they have in
-  common. `bencher compare` pairs points by their inputs and lists the others as left out.
+- The worker receives the real inputs. The sample cache is keyed on them, so two lists
+  share the points they have in common. A grid shares entries with a points sweep only
+  when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
+  `IntSweep`, `StringSweep` or `BoolSweep`. A `FloatSweep` grid from its bounds (or
+  `bn.sweep` with a numpy array) gives numpy floats, and those key apart, so the points
+  run again. `bencher compare` pairs points by their inputs and lists the others as left out.
 - Every point has the same keys. Each key must be an input of the worker class, and must
   not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
   use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
@@ -131,6 +134,9 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 - With `over_time=True`, a run with a changed points list joins the same history. A point
   that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
   one value per point. Keep the same list for each run to get a full history.
+- Regression detection uses only the points that every run measured, so a changed list is
+  not a regression by itself. `bencher compare` (`compare_results`) uses only the points
+  that both sides measured, and lists the others in `unpaired.points`.
 
 ## The Subsampling Divisions System
 

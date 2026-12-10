@@ -57,7 +57,9 @@ For other shapes:
   Choose the points with your own tools, then run them through a points sweep to keep
   repeats, cache and history. Plots show one bar per point; for a custom plot read
   `res.to_xarray()`. With `over_time=True`, keep the same points list for each run. A
-  point that a run does not measure is empty in that run.
+  point that a run does not measure is empty in that run. Regression detection uses
+  only the points that every run measured, and `bencher compare` only the points that
+  both sides measured; it lists the others in `unpaired.points`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns `PASS`, `FLAKY` or `INCONCLUSIVE`.
 - Bisection over commits, per-step logs and trajectories: use `git bisect`, a logger or a
