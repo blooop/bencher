@@ -55,6 +55,16 @@ html_extra_path = ["_extra"] if _extra_dir.is_dir() else []
 
 autoapi_dirs = ["../bencher"]
 autoapi_ignore = ["*example_*", "*example*", "*experimental*"]
+# The autoapi defaults without "private-members": a name that starts with "_" is not
+# public API, so the docs do not publish it.
+autoapi_options = [
+    "members",
+    "undoc-members",
+    "show-inheritance",
+    "show-module-summary",
+    "special-members",
+    "imported-members",
+]
 
 # autoapi already documents every class attribute. Render a docstring's "Attributes:"
 # section as :ivar: fields on the class, not as a second ".. attribute::" entry, so the
