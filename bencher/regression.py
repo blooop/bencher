@@ -12,12 +12,13 @@ import logging
 import math
 import numbers
 from dataclasses import dataclass, field
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from bencher.history import BIRTH_ATTR
-from bencher.optional_deps import full_install_required
+from bencher.optional_deps import FULL_INSTALL_COMMAND, full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 if TYPE_CHECKING:
@@ -1067,6 +1068,43 @@ def _residual_sigma(values: np.ndarray) -> float:
     return _MAD_TO_SIGMA * mad / np.sqrt(2.0)
 
 
+def drift_test_available() -> bool:
+    """True when scipy is installed, which the adaptive method's drift test needs."""
+    try:
+        import scipy.stats  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _uses_adaptive(run_cfg: BenchRunCfg) -> bool:
+    if run_cfg.regression_method == "adaptive":
+        return True
+    overrides, _ = _normalize_overrides(getattr(run_cfg, "regression_overrides", None))
+    return any("adaptive" in spec for spec in overrides.values())
+
+
+@cache
+def _warn_drift_test_unavailable() -> None:
+    # Once per process: an over_time loop would otherwise repeat it every run.
+    logger.warning(
+        "bencher: regression_method='adaptive' runs its drift test only with scipy, "
+        "which this light install does not have; the step test still runs. `%s` adds it.",
+        FULL_INSTALL_COMMAND,
+    )
+
+
+def warn_if_drift_test_unavailable(run_cfg: BenchRunCfg) -> None:
+    """Before the sweep, say that a light install skips the adaptive drift test."""
+    if (
+        run_cfg.over_time
+        and run_cfg.regression_detection
+        and _uses_adaptive(run_cfg)
+        and not drift_test_available()
+    ):
+        _warn_drift_test_unavailable()
+
+
 def detect_adaptive(
     variable: str,
     historical_time_means: np.ndarray,
@@ -1176,18 +1214,29 @@ def detect_adaptive(
     resid_sigma = _residual_sigma(filtered)
     drift_noise = max(resid_sigma, 1e-6 * abs(baseline), 1e-12)
 
-    with full_install_required():
+    if drift_test_available():
         from scipy.stats import kendalltau, theilslopes
 
-    slope = float(theilslopes(filtered, indices)[0])
-    # Slope is per index-step; total drift across n points spans (n-1) steps.
-    drift_total = slope * (len(filtered) - 1)
-    z_drift = drift_total / drift_noise
-    _, mk_p = kendalltau(indices, filtered)
-    mk_p = float(mk_p) if not np.isnan(mk_p) else 1.0
-    drift_mad = (
-        _is_regression(z_drift, direction) and abs(z_drift) > drift_threshold and mk_p < mk_alpha
-    )
+        slope = float(theilslopes(filtered, indices)[0])
+        # Slope is per index-step; total drift across n points spans (n-1) steps.
+        drift_total = slope * (len(filtered) - 1)
+        z_drift = drift_total / drift_noise
+        _, mk_p = kendalltau(indices, filtered)
+        mk_p = float(mk_p) if not np.isnan(mk_p) else 1.0
+        drift_mad = (
+            _is_regression(z_drift, direction)
+            and abs(z_drift) > drift_threshold
+            and mk_p < mk_alpha
+        )
+        drift_details = (
+            f"z_drift={z_drift:+.2f} (|z|>{drift_threshold:.2f}), mk_p={mk_p:.3g} (<{mk_alpha})"
+        )
+    else:
+        # A light install has no scipy: the step test above still judges the run,
+        # and the drift test is skipped rather than losing the sweep's result.
+        drift_total = 0.0
+        drift_mad = False
+        drift_details = f"drift=not checked (needs `{FULL_INSTALL_COMMAND}`)"
 
     change = _safe_change_percent(curr_mean, baseline)
 
@@ -1222,8 +1271,7 @@ def detect_adaptive(
     fired_str = "+".join(fired) if fired else "none"
     details = (
         f"fired={fired_str}, z_step={z_step:+.2f} (|z|>{regression_mad}), "
-        f"z_drift={z_drift:+.2f} (|z|>{drift_threshold:.2f}), "
-        f"mk_p={mk_p:.3g} (<{mk_alpha}), "
+        f"{drift_details}, "
         f"baseline={baseline:.4g}, noise={noise_floor:.4g}"
     )
     if regression_percentage is not None:

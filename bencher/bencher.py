@@ -42,7 +42,11 @@ from bencher.optional_deps import (
     pn,
 )
 from bencher.optuna_conversions import sweep_var_to_optuna_dist, sweep_var_to_suggest
-from bencher.regression import RegressionError, detect_regressions
+from bencher.regression import (
+    RegressionError,
+    detect_regressions,
+    warn_if_drift_test_unavailable,
+)
 from bencher.result_collector import ResultCollector
 from bencher.results.bench_result import BenchResult
 from bencher.results.optimize_result import Aggregation, OptimizeResult
@@ -960,6 +964,8 @@ class Bench(BenchPlotServer):
             )
 
         bench_cfg.param.update(run_cfg_values)
+        # Before the first sample, so a light install learns what it skips up front.
+        warn_if_drift_test_unavailable(run_cfg)
         # Not part of any cache key: the file that defines the benchmark, for the
         # by-src and by-path report index (bencher.source_link).
         bench_cfg.source = source_of(

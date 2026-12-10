@@ -525,3 +525,64 @@ def test_a_full_install_neither_skips_the_show_nor_stops_the_run(caplog):
         assert not _light_install_skips_show(save=True, show=True, export=True, publish=True)
         assert not _light_install_skips_show(save=False, show=True)
     assert "report needs" not in caplog.text
+
+
+OVER_TIME_PROBE = textwrap.dedent(
+    """
+    import sys
+
+    import bencher as bn
+
+
+    class Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            print("WORKER-CALL", file=sys.stderr, flush=True)
+            self.y = self.x
+
+
+    bench = Cfg().to_bench()
+    for i in range(6):
+        run_cfg = bn.BenchRunCfg(
+            over_time=True, regression_detection=True, clear_history=i == 0, auto_plot=False
+        )
+        res = bench.plot_sweep(run_cfg=run_cfg)
+        for r in res.regression_report.results:
+            print(f"RUN={i + 1} {r.method} {r.details}", file=sys.stderr)
+    print("DONE", file=sys.stderr)
+    """
+)
+
+
+def test_a_light_install_checks_over_time_regressions_without_scipy(tmp_path, core_env):
+    """The adaptive method needs scipy only for its drift test: the step test still runs.
+
+    From the fifth run the history is long enough for the adaptive method, which used to
+    import scipy after the sweep and raise, so the run's samples were lost.
+    """
+    proc = _run([sys.executable, "-c", OVER_TIME_PROBE], tmp_path, core_env)
+    assert proc.returncode == 0, proc.stderr
+    assert "DONE" in proc.stderr, proc.stderr
+    adaptive = [line for line in proc.stderr.splitlines() if " adaptive " in line]
+    assert adaptive, proc.stderr
+    assert all("drift=not checked" in line and "z_step=" in line for line in adaptive), adaptive
+    warning = "drift test only with scipy"
+    assert proc.stderr.count(warning) == 1, proc.stderr
+    assert proc.stderr.index(warning) < proc.stderr.index("WORKER-CALL"), proc.stderr
+
+
+def test_a_full_install_runs_the_adaptive_drift_test(caplog):
+    import numpy as np
+
+    import bencher as bn
+    from bencher.regression import detect_adaptive, warn_if_drift_test_unavailable
+
+    result = detect_adaptive("y", np.array([1.0, 1.1, 0.9, 1.0, 1.05]), np.array([1.0]))
+    assert result is not None
+    assert "z_drift=" in result.details
+    assert "not checked" not in result.details
+    with caplog.at_level(logging.WARNING):
+        warn_if_drift_test_unavailable(bn.BenchRunCfg(over_time=True, regression_detection=True))
+    assert "scipy" not in caplog.text
