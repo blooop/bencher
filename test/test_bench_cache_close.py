@@ -55,3 +55,22 @@ def test_failed_sweep_closes_collector_caches(tmp_path, monkeypatch) -> None:
         bench.plot_sweep("close_on_error")
     assert bench._collector._benchmark_cache is None
     assert bench._collector._history_cache is None
+
+
+def test_over_time_sweeps_close_the_history_cache(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(over_time=True, auto_plot=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        bench = CloseSweep().to_bench(run_cfg)
+        bench.plot_sweep("close_history")
+        assert bench._collector._history_cache is None
+
+        # The second sweep reopens the history cache and appends to the first event.
+        second = bench.plot_sweep("close_history")
+        assert bench._collector._history_cache is None
+        assert second.ds.sizes["over_time"] == 2
+
+        del bench, second
+        gc.collect()
+    assert _resource_warnings(caught) == []
