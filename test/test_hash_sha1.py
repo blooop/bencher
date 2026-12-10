@@ -1,6 +1,7 @@
 """hash_sha1 builds cache keys, so it must accept any string and keep old keys stable."""
 
 import hashlib
+import os
 
 import pytest
 
@@ -23,6 +24,13 @@ def test_non_ascii_value_hashes_as_utf8(value) -> None:
 def test_non_ascii_values_give_distinct_hashes() -> None:
     assert hash_sha1("café") != hash_sha1("cafe")
     assert hash_sha1("°C") != hash_sha1("°F")
+
+
+def test_lone_surrogate_hashes() -> None:
+    # os.listdir/os.fsdecode turn undecodable filename bytes into lone surrogates.
+    name = os.fsdecode(b"run_\xff.csv")
+    assert hash_sha1(name) != hash_sha1("run_.csv")
+    assert hash_sha1(name) == hash_sha1(os.fsdecode(b"run_\xff.csv"))
 
 
 class NonAsciiSweep(bn.ParametrizedSweep):
