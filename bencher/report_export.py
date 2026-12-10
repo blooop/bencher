@@ -34,6 +34,7 @@ import xarray as xr
 
 from bencher.change_stats import change_between, not_comparable
 from bencher.claims import evaluate_claim, outcome_to_dict
+from bencher.history import _concat_keep_dim_coords, points_only_one_side_holds
 from bencher.regression import (
     _finite_or_none,
     detect_regressions,
@@ -269,7 +270,11 @@ def compare_results(
         ``claim``.
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
-        names of the scalar metrics that only one side declares.
+        names of the scalar metrics that only one side declares. When the sides
+        swept other points lists, the verdict uses only the points that both sides
+        measured, and ``unpaired`` also has ``"points"``:
+        ``{"baseline_only": [...], "candidate_only": [...]}``, the labels of the
+        points that were left out.
 
         ``change`` on each metric estimates the move from the data alone (see
         :mod:`bencher.change_stats`): ``mean_diff`` (candidate - baseline), its
@@ -313,8 +318,11 @@ def compare_results(
 
     base_ds = _snapshot_ds(baseline)
     cand_ds = _snapshot_ds(candidate)
-    combined = xr.concat([base_ds, cand_ds], dim="over_time", join="outer")
+    # Keep each point's input coords one-dimensional, so the detector sees the
+    # points dims and compares only the points that both sides measured.
+    combined = _concat_keep_dim_coords(base_ds, cand_ds)
     combined = combined.assign_coords(over_time=["baseline", "candidate"])
+    left_out = points_only_one_side_holds(base_ds, cand_ds, [rv.name for rv in shared])
 
     # detect_regressions only inspects bench_cfg.result_vars; reuse candidate's.
     report = detect_regressions(combined, candidate.bench_cfg, run_cfg)
@@ -361,6 +369,9 @@ def compare_results(
             }
         metrics.append(metric)
 
+    unpaired: dict[str, Any] = {"candidate_only": candidate_only, "baseline_only": baseline_only}
+    if left_out["baseline_only"] or left_out["candidate_only"]:
+        unpaired["points"] = left_out
     return {
         "schema_version": SCHEMA_VERSION,
         "baseline": {
@@ -374,7 +385,7 @@ def compare_results(
         "metrics": metrics,
         "summary": counts,
         "claims": claims,
-        "unpaired": {"candidate_only": candidate_only, "baseline_only": baseline_only},
+        "unpaired": unpaired,
     }
 
 

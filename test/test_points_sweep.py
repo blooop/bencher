@@ -14,7 +14,7 @@ import pytest
 import xarray as xr
 
 import bencher as bn
-from bencher.evidence import evidence_markdown
+from bencher.evidence import evidence_markdown, unpaired_warnings
 from bencher.report_export import compare_results, result_to_dict
 from bencher.variables.sweep_base import hash_sha1
 
@@ -346,6 +346,36 @@ def test_compare_pairs_points_by_inputs_and_lists_the_left_out_points():
     rows = {line.split(" | ")[0].strip("| "): line for line in md.splitlines() if "| a=" in line}
     assert set(rows) == {"a=0.1, b=0.2", "a=0.3, b=0.4"}
     assert "Left out: point=a=0.5, b=0.6 (before only); point=a=0.9, b=0.9 (after only)." in md
+
+
+def test_compare_of_other_points_lists_is_not_a_regression():
+    # The shared point a=0.1 does not change; only the other point differs.
+    base = _shifted([POINTS[0], POINTS[1]], 0.0)
+    cand = _shifted([POINTS[0], POINTS[2]], 0.0)
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert metric["verdict"] == "unchanged"
+    assert metric["change_percent"] == pytest.approx(0.0, abs=5.0)
+    assert comparison["unpaired"]["points"] == {
+        "baseline_only": ["a=0.3, b=0.4"],
+        "candidate_only": ["a=0.5, b=0.6"],
+    }
+    assert unpaired_warnings(comparison) == [
+        "point `a=0.3, b=0.4` is only in the baseline, so the verdict leaves it out",
+        "point `a=0.5, b=0.6` is only in the candidate, so the verdict leaves it out",
+    ]
+
+
+def test_compare_of_other_points_lists_keeps_a_real_change_on_a_shared_point():
+    base = _shifted([POINTS[1], POINTS[0]], 0.0)
+    cand = _shifted([POINTS[1], POINTS[2]], 5.0)  # a=0.3 is 5 s slower
+    (metric,) = compare_results(base, cand)["metrics"]
+    assert metric["verdict"] == "regressed"
+
+
+def test_compare_of_the_same_points_list_has_no_points_entry():
+    comparison = compare_results(_shifted(POINTS, 0.0), _shifted(POINTS, 0.0))
+    assert "points" not in comparison["unpaired"]
 
 
 def test_claim_names_the_point():

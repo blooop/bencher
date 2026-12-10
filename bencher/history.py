@@ -384,6 +384,32 @@ def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
     return da
 
 
+def points_only_one_side_holds(
+    base: xr.Dataset, cand: xr.Dataset, names: list[str]
+) -> dict[str, list]:
+    """The labels of each shared points dim that only one side has a value for.
+
+    A label counts as held when any of the variables *names* has a value there.
+    Returns ``{"baseline_only": [...], "candidate_only": [...]}``, empty lists when
+    both sides hold the same points.
+    """
+    out: dict[str, list] = {"baseline_only": [], "candidate_only": []}
+    for dim in sorted(shared_points_dims(base, cand), key=str):
+        held = []
+        for ds in (base, cand):
+            labels = set()
+            for name in names:
+                if name in ds and dim in ds[name].dims:
+                    da = ds[name]
+                    other = [d for d in da.dims if d != dim]
+                    has = da.notnull().any(dim=other) if other else da.notnull()
+                    labels |= set(da[dim].values[has.values].tolist())
+            held.append(labels)
+        out["baseline_only"] += sorted(held[0] - held[1], key=str)
+        out["candidate_only"] += sorted(held[1] - held[0], key=str)
+    return out
+
+
 def _mangled_name(name: str, meta: dict, taken: set[str]) -> str:
     """Stable, collision-free storage name for a retired column."""
     base = f"{name}__retired_{str(meta.get('identity'))[:8]}"
