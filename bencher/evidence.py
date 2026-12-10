@@ -1324,6 +1324,9 @@ def _summary(comparison: dict) -> str:
     ]
     if unclear := counts.get(CHANGED_SIZE_NOT_CLEAR, 0):
         parts.append(f"{unclear} changed (size not clear)")
+    if apart := counts.get("not comparable", 0):
+        reasons = sorted({m["reason"] for m in metrics if m.get("reason")})
+        parts.append(f"{apart} not comparable ({', '.join(reasons)})")
     text = "metrics: " + ", ".join(parts)
     # Each metric judges each cell, so with two metrics a cell gives two cell results.
     unit = "cell results" if sum(bool(m.get("cells_total")) for m in metrics) > 1 else "cells"
