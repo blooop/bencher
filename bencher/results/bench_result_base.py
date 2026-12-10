@@ -1096,8 +1096,8 @@ class BenchResultBase:
                 if isinstance(result_var, (ResultVideo, ResultImage)):
                     return self._pane_over_time_slider(dataset, result_var)
                 if isinstance(result_var, PANEL_TYPES):
-                    # Every *other* pane type renders one labelled pane per time
-                    # point.  Catching the whole family rather than listing members
+                    # Every *other* pane type renders one labelled pane per shown
+                    # time point.  Catching the whole family rather than listing members
                     # is the point: for these, the fall-through below is not a
                     # different layout, it is a crash — it hands `plot_callback` a
                     # dataset that still carries over_time, and a per-sample
@@ -1116,6 +1116,41 @@ class BenchResultBase:
             return plot_callback(dataset=dataset, result_var=result_var, **kwargs)
 
         return outer_container.render()
+
+    @staticmethod
+    def subsample_indices(n: int, max_points: int | None) -> range | list[int]:
+        """Return evenly-spaced indices into a length-*n* array.
+
+        Always includes the first and last index.  When *max_points* is
+        ``None`` or >= *n*, returns ``range(n)`` (no subsampling).
+        """
+        if max_points is None or n <= max_points:
+            return range(n)
+        return np.unique(np.linspace(0, n - 1, max_points, dtype=int)).tolist()
+
+    def _over_time_points(
+        self, dataset: xr.Dataset, recorded: Callable[[int], bool] | None = None
+    ) -> list[tuple[int, str]]:
+        """The over_time points a pane layout renders, as ``(index, label)`` pairs.
+
+        Capped at ``bench_cfg.max_slider_points`` with :meth:`subsample_indices`, the
+        same cap the HoloViews over_time slider uses. The newest time point that
+        *recorded* accepts is always kept and always last: a slider opens on it, and ``_pane_over_time_samples``
+        trusts a legacy index cell only at that index. Each label comes from the
+        index it is paired with, so a label never names a time point it does not show.
+
+        A layout that skips missing time points passes *recorded*, and the cap picks
+        among the indices it accepts. Otherwise the picks could land on time points
+        the layout then skips, and hide ones that have a value.
+        """
+        time_vals = dataset.coords["over_time"].values
+        is_datetime = np.issubdtype(dataset.coords["over_time"].dtype, np.datetime64)
+        candidates = [i for i in range(len(time_vals)) if recorded is None or recorded(i)]
+        picks = self.subsample_indices(len(candidates), self.bench_cfg.max_slider_points)
+        return [
+            (idx, str(pd.to_datetime(time_vals[idx])) if is_datetime else str(time_vals[idx]))
+            for idx in (candidates[p] for p in picks)
+        ]
 
     def _pane_over_time_slider(
         self,
@@ -1136,10 +1171,8 @@ class BenchResultBase:
             from bokeh.models import CustomJS, Div
             from bokeh.models.widgets import Slider as BokehSlider
 
-        time_vals = list(dataset.coords["over_time"].values)
-        over_time_dtype = dataset.coords["over_time"].dtype
-        is_datetime = np.issubdtype(over_time_dtype, np.datetime64)
-        labels = [str(pd.to_datetime(t)) if is_datetime else str(t) for t in time_vals]
+        points = self._over_time_points(dataset)
+        labels = [label for _idx, label in points]
 
         is_rerun = isinstance(result_var, ResultRerun)
         is_video = isinstance(result_var, ResultVideo)
@@ -1152,7 +1185,7 @@ class BenchResultBase:
             "No data for this time point</div>"
         )
         html_list = []
-        for idx, _t in enumerate(time_vals):
+        for idx, _label in points:
             filepath = self._over_time_filepath(dataset, result_var, idx)
             if filepath is None:
                 html_list.append(no_data_html)
@@ -1174,11 +1207,11 @@ class BenchResultBase:
 
         # Pure Bokeh Div + Slider with a JS callback — no Panel pane updates,
         # so no ImportedStyleSheet sharing across documents.
-        default_idx = len(time_vals) - 1
+        default_idx = len(points) - 1
         div = Div(text=html_list[default_idx])
         bokeh_slider = BokehSlider(
             start=0,
-            end=len(time_vals) - 1,
+            end=len(points) - 1,
             value=default_idx,
             step=1,
             title=f"over_time: {labels[default_idx]}",
@@ -1217,11 +1250,11 @@ class BenchResultBase:
         result_var: ResultRerun,
         pane_layout: PaneLayout = PaneLayout.grid,
     ) -> pn.Row | pn.Tabs | pn.pane.Markdown:
-        """Render over_time pane results as labelled panels, one per time point.
+        """Render over_time pane results as labelled panels, one per shown time point.
 
         Used for ResultRerun because rerun iframes do not work inside a
         Bokeh JS slider swap (the viewer fails to re-initialise). Under a tabs
-        layout each time point is a tab named by its label, open on the latest;
+        layout each shown time point is a tab named by its label, open on the latest;
         otherwise they sit side by side in a row.
 
         A container declared on the result var wins over the rerun viewer, the
@@ -1229,11 +1262,6 @@ class BenchResultBase:
         that only applied while history was off would draw one thing on the first
         run and something else on the second.
         """
-        time_vals = list(dataset.coords["over_time"].values)
-        over_time_dtype = dataset.coords["over_time"].dtype
-        is_datetime = np.issubdtype(over_time_dtype, np.datetime64)
-        labels = [str(pd.to_datetime(t)) if is_datetime else str(t) for t in time_vals]
-
         render = self.declared_container(result_var)
         if render is None:
             # Imported only when it is actually the renderer, so a declared
@@ -1242,8 +1270,11 @@ class BenchResultBase:
 
             render = partial(rrd_file_to_pane, width=result_var.width, height=result_var.height)
 
+        def recorded(idx: int) -> bool:
+            return self._over_time_filepath(dataset, result_var, idx) is not None
+
         items = []
-        for idx, label in enumerate(labels):
+        for idx, label in self._over_time_points(dataset, recorded):
             filepath = self._over_time_filepath(dataset, result_var, idx)
             if filepath is None:
                 continue
@@ -1289,14 +1320,17 @@ class BenchResultBase:
         ``TypeError`` the moment its result went over_time, so a callback that
         cannot name it is called exactly as it was before this path existed.
         """
-        time_vals = list(dataset.coords["over_time"].values)
-        is_datetime = np.issubdtype(dataset.coords["over_time"].dtype, np.datetime64)
-        labels = [str(pd.to_datetime(t)) if is_datetime else str(t) for t in time_vals]
-
         pass_trust = _accepts_keyword(plot_callback, "legacy_trusted")
         items = []
-        final_idx = len(labels) - 1
-        for idx, label in enumerate(labels):
+        # The true last index, not the last of the subsample: the subsample keeps it
+        # when it has a value, and the legacy-index trust below is about the final *run*.
+        final_idx = dataset.sizes["over_time"] - 1
+
+        def recorded(idx: int) -> bool:
+            value = self.zero_dim_da_to_val(dataset.isel(over_time=idx)[result_var.name])
+            return not result_is_missing(result_var, value)
+
+        for idx, label in self._over_time_points(dataset, recorded):
             trust_kwargs = {"legacy_trusted": idx == final_idx} if pass_trust else {}
             pane = plot_callback(
                 dataset=dataset.isel(over_time=idx),

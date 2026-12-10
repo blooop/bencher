@@ -92,6 +92,12 @@ def _says_nothing_to_show(panes: pn.layout.ListPanel) -> bool:
     )
 
 
+def _callback_name(cb: Callable) -> str:
+    """A readable name for a plot callback, also when ``add_plot_callback`` wrapped it in a partial."""
+    func = getattr(cb, "func", cb)
+    return getattr(func, "__name__", repr(func))
+
+
 class BenchResult(
     # RerunResult resolves to either the real class or a fallback stub via the
     # try/except import above; ty sees that union and can't compute an MRO, but at
@@ -318,7 +324,13 @@ class BenchResult(
              pn.panel: A panel representation of the results, or None if no plot_callbacks defined
         """
         if self.bench_cfg.plot_callbacks is not None:
-            return pn.Column(*[cb(self) for cb in self.bench_cfg.plot_callbacks])
+            col = pn.Column()
+            for cb in self.bench_cfg.plot_callbacks:
+                try:
+                    col.append(cb(self))
+                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                    col.append(report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc))
+            return col
         return None
 
     def to_bench_data(self, render_kwargs: dict | None = None) -> BenchData:
