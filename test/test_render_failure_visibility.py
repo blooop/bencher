@@ -217,10 +217,6 @@ class TestRegressionOverlayFailureIsVisible(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class _CountingSweep(bn.ParametrizedSweep):
     """Counts its samples, so a test can see that the sweep ran to the end."""
 
@@ -271,3 +267,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         report_texts = "\n".join(_pane_texts(bench.report.pane))
         assert "failed to render" in report_texts
         assert "GOOD_PLOT_CALLBACK" in report_texts
+
+
+if __name__ == "__main__":
+    unittest.main()
