@@ -110,11 +110,30 @@ def test_numpy_scalars_give_the_same_label_and_cache_key():
         [{"a": np.float64(0.1), "b": np.int64(2), "mode": np.str_("x"), "flag": np.bool_(True)}]
     )
     p, q = plain.values()[0], numpy.values()[0]
-    assert str(p) == str(q) == "a=0.1, b=2, mode=x, flag=True"
+    assert str(p) == str(q) == "a=0.1, b=2, mode='x', flag=True"
     assert type(q.inputs["a"]) is float
     assert type(q.inputs["b"]) is int
     assert hash_sha1(p.inputs) == hash_sha1(q.inputs)
     assert plain.hash_persistent() == numpy.hash_persistent()
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [{"m": "1"}, {"m": 1}],
+        [{"m": "True"}, {"m": True}],
+        [{"a": "x, b=1", "b": "2"}, {"a": "x", "b": "1, b=2"}],
+    ],
+)
+def test_points_that_differ_get_different_labels(points):
+    ps = bn.PointsSweep(points)
+    labels = [str(v) for v in ps.values()]
+    assert len(set(labels)) == len(points)
+
+
+def test_two_nan_points_are_duplicates():
+    with pytest.raises(ValueError, match="duplicate"):
+        bn.PointsSweep([{"a": float("nan")}, {"a": float("nan")}])
 
 
 def test_key_order_of_a_point_does_not_change_its_label():

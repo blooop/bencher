@@ -539,7 +539,7 @@ class SweepPoint(str):
     def __new__(cls, inputs: Mapping[str, Any]) -> Self:
         clean = {str(k): _point_value(str(k), v) for k, v in inputs.items()}
         label = ", ".join(
-            f"{k}={v}" if isinstance(v, (str, Enum)) else f"{k}={v!r}" for k, v in clean.items()
+            f"{k}={v}" if isinstance(v, Enum) else f"{k}={v!r}" for k, v in clean.items()
         )
         obj = super().__new__(cls, label)
         obj._inputs = clean
