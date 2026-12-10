@@ -421,3 +421,23 @@ class TestSamplingContext(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_optimise_without_optuna_stops_before_the_first_sample(monkeypatch):
+    import bencher as bn
+    from bencher import optional_deps
+
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", False)
+    sampled = []
+
+    class _Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            sampled.append(self.x)
+            self.y = self.x
+
+    with pytest.raises(optional_deps.FullInstallRequiredError, match="optimise=0"):
+        bn.run(_Cfg, optimise=3, show=False, cache_samples=False)
+    assert sampled == []

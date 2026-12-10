@@ -206,6 +206,20 @@ def run(
 
     # Wrap target to add optimisation analysis from sweep results
     if optimise > 0:
+        from bencher.optional_deps import (
+            FULL_INSTALL_COMMAND,
+            OPTUNA_INSTALLED,
+            FullInstallRequiredError,
+        )
+
+        if not OPTUNA_INSTALLED:
+            # Raise here, before any sample: after the sweep the samples would be lost.
+            raise FullInstallRequiredError(
+                f"bencher: optimise={optimise} needs optuna, and optuna needs "
+                f"`{FULL_INSTALL_COMMAND}`. Nothing was sampled. To run on this light "
+                "install, use optimise=0.",
+                name="optuna",
+            )
         _original_target = target
 
         def _with_optimise(run_cfg: BenchRunCfg | None = None) -> Bench:

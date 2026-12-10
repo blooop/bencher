@@ -290,3 +290,16 @@ def test_a_light_install_stops_a_saving_run_before_the_first_sample(
     assert "FullInstallRequiredError" in proc.stderr, proc.stderr
     assert "save=False" in proc.stderr, proc.stderr
     assert "SAMPLE" not in proc.stderr, proc.stderr
+
+
+@wheel_only
+def test_a_light_install_stops_an_optimise_run_before_the_first_sample(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """optimise needs optuna, a full-install package: the error comes before any sample."""
+    probe = _LIGHT_RUN.format(kwargs="optimise=3, show=False")
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], tmp_path, no_show="")
+    assert proc.returncode != 0
+    assert "FullInstallRequiredError" in proc.stderr, proc.stderr
+    assert "optimise=0" in proc.stderr, proc.stderr
+    assert "SAMPLE" not in proc.stderr, proc.stderr
