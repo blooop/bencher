@@ -305,9 +305,25 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
             pass
     old_dims = {d: s for d, s in ds_old.sizes.items() if d != "over_time"}
     new_dims = {d: s for d, s in fresh.sizes.items() if d != "over_time"}
-    if old_dims != new_dims:
+    # A points dim may change size: each label is one point, so the outer join
+    # keeps the union of points and leaves a point a run did not measure empty.
+    points_dims = {dim for dim, _ in _points_dims(ds_old) & _points_dims(fresh)}
+    if set(old_dims) != set(new_dims) or any(
+        old_dims[d] != new_dims[d] for d in old_dims if d not in points_dims
+    ):
         return f"dimension layout changed: {old_dims} -> {new_dims}"
     return None
+
+
+def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
+    """Each dim of a points sweep, with the real-input coords that lie along it.
+
+    Two runs share a points dim only when the same input coords lie along it.
+    """
+    by_dim: dict[Hashable, set[Hashable]] = {}
+    for name, coord in _dim_coords(ds).items():
+        by_dim.setdefault(coord.dims[0], set()).add(name)
+    return {(dim, frozenset(names)) for dim, names in by_dim.items()}
 
 
 def _mangled_name(name: str, meta: dict, taken: set[str]) -> str:

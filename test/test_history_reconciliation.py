@@ -809,6 +809,29 @@ def _cost_at(ds, a):
     return cost.sel(point=cost["point"][ds["a"].values == a].item()).values
 
 
+@pytest.mark.parametrize(
+    "lists",
+    [
+        pytest.param([_POINTS, _POINTS[:2]], id="removed"),
+        pytest.param([_POINTS[:2], _POINTS], id="added"),
+        pytest.param([_POINTS[:1], [{"a": 0.7, "b": 0.8}, {"a": 0.9, "b": 0.1}]], id="all-new"),
+    ],
+)
+def test_points_list_of_another_length_keeps_the_history(lists):
+    """A run that adds or removes a point joins the history, it does not discard it."""
+    ds = _points_history(lists)
+    assert ds.sizes["over_time"] == 2
+    labels = {tuple(sorted(p.items())) for pts in lists for p in pts}
+    assert ds.sizes["point"] == len(labels)
+    assert ds["a"].dims == ("point",)
+    first_a = {p["a"] for p in lists[0]}
+    second_a = {p["a"] for p in lists[1]}
+    for a in first_a | second_a:
+        cell = _cost_at(ds, a)
+        assert np.isnan(cell[0]) == (a not in first_a)
+        assert np.isnan(cell[1]) == (a not in second_a)
+
+
 class _MixedPointsWorker(bn.ParametrizedSweep):
     a = bn.FloatSweep(default=0.0, bounds=(0.0, 10.0))
     s = bn.StringSweep(["x", "a_long_value"])
