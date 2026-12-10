@@ -266,7 +266,9 @@ def test_regression_fail_raises_for_one_cell():
 
 def test_a_result_built_by_hand_has_no_cell():
     r = RegressionResult("v", "percentage", False, 1.0, 1.0, 0.0, 10.0, "minimize", "")
-    assert r.cell is None
+    assert "cell" not in r.to_dict()
+    r.cell = {"obj": "mug", "speed": 2.0}
+    assert r.to_dict()["cell"] == {"obj": "mug", "speed": 2.0}
 
 
 # --- compare: a regressed cell does not add a second metric (F2 uses the cells) --
