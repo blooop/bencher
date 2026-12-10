@@ -72,8 +72,20 @@ def _bold_labels(view) -> list[str]:
     ]
 
 
+# The evenly spaced picks for 40 time points under a cap of 10, written out by hand
+# so a regression in ``subsample_indices`` cannot also change what the tests expect.
+PICKS_40_OF_10 = [0, 4, 8, 13, 17, 21, 26, 30, 34, 39]
+
+
+def _expected_indices(n, cap):
+    if cap is None or n <= cap:
+        return list(range(n))
+    assert (n, cap) == (N_TIME, CAP), "only the 40-of-10 case has written-out picks"
+    return PICKS_40_OF_10
+
+
 def _expected_labels(n, cap):
-    return [str(TIMES[i]) for i in HoloviewResult.subsample_indices(n, cap)]
+    return [str(TIMES[i]) for i in _expected_indices(n, cap)]
 
 
 @pytest.mark.parametrize(
@@ -91,7 +103,7 @@ def test_samples_layout_is_capped(n, cap, count):
     assert labels[-1] == str(TIMES[n - 1])
     # Each pane shows the value of the time point its label names.
     shown = [p.object for p in row.select(pn.pane.Markdown) if p.object.startswith("r")]
-    assert shown == [f"r{i}" for i in HoloviewResult.subsample_indices(n, cap)]
+    assert shown == [f"r{i}" for i in _expected_indices(n, cap)]
     # Only the newest time point is trusted with a legacy index cell.
     assert stub.trust_seen == [False] * (count - 1) + [True]
 
@@ -136,7 +148,7 @@ def test_grid_layout_is_capped(tmp_path, n, count):
     assert len(row) == count
     assert _bold_labels(row) == _expected_labels(n, CAP)
     shown = [p.object for p in row.select(pn.pane.Markdown) if p.object.startswith("rec")]
-    assert shown == [f"rec{i}" for i in HoloviewResult.subsample_indices(n, CAP)]
+    assert shown == [f"rec{i}" for i in _expected_indices(n, CAP)]
     assert shown[-1] == f"rec{n - 1}"
 
 
@@ -161,7 +173,7 @@ def test_grid_tabs_layout_is_capped(tmp_path, n, count):
     assert isinstance(tabs, pn.Tabs)
     assert list(tabs._names) == _expected_labels(n, CAP)
     shown = [p.object for p in tabs.objects]
-    assert shown == [f"rec{i}" for i in HoloviewResult.subsample_indices(n, CAP)]
+    assert shown == [f"rec{i}" for i in _expected_indices(n, CAP)]
     # The tabs open on the newest time point.
     assert tabs.active == count - 1
     assert shown[tabs.active] == f"rec{n - 1}"
@@ -188,6 +200,10 @@ def test_slider_layout_is_capped(tmp_path, n, count):
     newest_b64 = base64.b64encode(f"png{n - 1}".encode()).decode()
     assert newest_b64 in html_list[-1]
     assert col[0].object.text == html_list[-1]
+
+
+def test_subsample_indices_spaces_picks_evenly():
+    assert list(BenchResultBase.subsample_indices(N_TIME, CAP)) == PICKS_40_OF_10
 
 
 def test_subsample_indices_is_on_the_base_class():
