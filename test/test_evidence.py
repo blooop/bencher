@@ -548,3 +548,56 @@ def test_the_worst_cell_line_prefers_a_regressed_cell_to_a_bigger_noisy_move():
     worst = next(line for line in lines if line.startswith("worst cell"))
     assert worst.startswith("worst cell: obj=b +15.0%")
     assert "→ regressed (1 of 4 cells regressed)" in worst
+
+
+class Pair(bn.ParametrizedSweep):
+    """Two metrics on a 4-cell grid; ``cost`` samples come from ``VALUES[(side, obj)]``."""
+
+    obj = bn.StringSweep(["a", "b", "c", "d"])
+    mode = bn.StringSweep(["fast"])
+    side = bn.IntSweep(default=0, bounds=(0, 1))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+    wait = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    VALUES: dict = {}
+    _next: dict = {}
+
+    def benchmark(self):
+        key = (self.side, self.obj)
+        i = Pair._next.get(key, 0)
+        Pair._next[key] = i + 1
+        steady = [10.0, 10.1, 9.9]
+        self.cost = Pair.VALUES.get(key, steady)[i]
+        self.wait = steady[i]
+
+
+def _pair_sides(values: dict, tag: str, inputs=(["obj"], ["obj"]), metrics=("cost", "wait")):
+    Pair.VALUES, Pair._next = values, {}
+    sides = []
+    for side in (0, 1):
+        Pair._next = {}
+        bench = bn.Bench(f"pair_{tag}_{side}", Pair())
+        sides.append(
+            bench.collect(
+                input_vars=inputs[side],
+                result_vars=list(metrics),
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    return sides
+
+
+_B_UP = {(1, "b"): [11.5, 11.6, 11.4]}
+
+
+def test_the_first_line_counts_cells_per_metric_when_two_metrics_share_a_grid():
+    # One of 4 cells regressed in cost; wait is steady. 4 cells, 2 metrics.
+    lines = bn.evidence_markdown(*_pair_sides(_B_UP, "two")).splitlines()
+    assert "1 regressed (1 of 8 cell results)" in lines[0]
+
+
+def test_the_first_line_says_cells_for_one_metric():
+    lines = bn.evidence_markdown(*_pair_sides(_B_UP, "one", metrics=("cost",))).splitlines()
+    assert "1 regressed (1 of 4 cells)" in lines[0]

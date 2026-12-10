@@ -1304,9 +1304,11 @@ def _summary(comparison: dict) -> str:
     counts = comparison["summary"]
     metrics = comparison["metrics"]
     regressed = f"{counts['regressed']} regressed"
+    # Each metric judges each cell, so with two metrics a cell gives two cell results.
+    unit = "cells" if sum(bool(m.get("cells_total")) for m in metrics) < 2 else "cell results"
     if total := sum(m.get("cells_total", 0) for m in metrics):
         cells = sum(m.get("cells_regressed", 0) for m in metrics)
-        regressed += f" ({cells} of {total} cells)"
+        regressed += f" ({cells} of {total} {unit})"
     margins = sorted(
         {
             m["change"]["equivalence_percent"]
@@ -1316,7 +1318,7 @@ def _summary(comparison: dict) -> str:
     )
     margin = f", margin {'/'.join(f'±{_num(v)}%' for v in margins)}" if margins else ""
     not_judged = sum(m.get("cells_not_judged", 0) for m in metrics)
-    not_judged_text = f", {not_judged} cells not judged" if not_judged else ""
+    not_judged_text = f", {not_judged} {unit} not judged" if not_judged else ""
     return (
         f"**bencher A/B:** {counts['improved']} improved, {regressed}, "
         f"{counts['unchanged']} unchanged{margin}{not_judged_text} — baseline "

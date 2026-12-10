@@ -54,7 +54,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
 - The verdict is per cell of the input grid: one regressed cell makes the metric
-  regressed. Each metric has a line for its worst cell, with the change, its interval
+  regressed. With two or more metrics the first line counts `cell results`, one for
+  each metric in each cell. Each metric has a line for its worst cell, with the change, its interval
   (corrected for the number of cells) and the samples on each side:
   `worst cell: obj=mug, speed=2 +15.2%, 99.75% CI [+12.9%, +17.4%], n=20/20 → regressed (1 of 20 cells regressed)`
 - The margin is `regression_percentage` (default 10%). A cell whose mean moves by less
