@@ -19,15 +19,15 @@ import numpy as np
 
 from bencher.change_stats import (
     _CELL_ALPHA,
+    _REPEAT_NOISE_ONLY,
     MIN_SAMPLES,
-    REPEAT_NOISE_ONLY,
     _cell_change_interval,
     _mean_interval,
 )
-from bencher.history import BIRTH_ATTR, points_cells_of_every_run
+from bencher.history import BIRTH_ATTR, _points_cells_of_every_run
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -170,7 +170,7 @@ class RegressionResult:
             out["cell"] = dict(self.cell)
         if self.size_unclear:
             out["size_unclear"] = True
-            out["verdict"] = CHANGED_SIZE_NOT_CLEAR
+            out["verdict"] = _CHANGED_SIZE_NOT_CLEAR
         return out
 
 
@@ -399,7 +399,7 @@ def _unclear_line(unclear: list[RegressionResult]) -> str:
     n = len(unclear)
     cells = "; ".join(f"{_result_label(r)} ({_format_change(r.change_percent)})" for r in unclear)
     return (
-        f"{n} cell{'' if n == 1 else 's'} {CHANGED_SIZE_NOT_CLEAR}: {cells}"
+        f"{n} cell{'' if n == 1 else 's'} {_CHANGED_SIZE_NOT_CLEAR}: {cells}"
         " (the interval clears 0 but not the margin; not a regression)"
     )
 
@@ -1634,8 +1634,8 @@ def _cell_move(
         bad_side, far = up or down, (high - ref if up else ref - low)
     what = "cell mean" if check_method == "absolute" else "change"
     note = f"{100.0 * (1.0 - alpha):.4g}% CI of the {what} [{low:.4g}, {high:.4g}]"
-    if noise == REPEAT_NOISE_ONLY:
-        note += f", {REPEAT_NOISE_ONLY}"
+    if noise == _REPEAT_NOISE_ONLY:
+        note += f", {_REPEAT_NOISE_ONLY}"
     elif noise:
         note += f", from {noise}"
     return _CellMove(bad_side=bad_side, far_end=far, note=note)
@@ -1806,7 +1806,7 @@ def _check_cells(
             result, move = unclear
             result.size_unclear = True
             out.append(_cell_result(result, move, index[i], input_dims, n_cells, young=False))
-            result.details = f"{CHANGED_SIZE_NOT_CLEAR}: {result.details}"
+            result.details = f"{_CHANGED_SIZE_NOT_CLEAR}: {result.details}"
             _attach_plot_metadata(
                 result,
                 time_coord=time_coord,
@@ -1946,7 +1946,7 @@ def detect_regressions(
         is_override = var_name in overrides
 
         # A changed points list leaves empty cells; compare only the points of every run.
-        da = points_cells_of_every_run(dataset[var_name], dataset)
+        da = _points_cells_of_every_run(dataset[var_name], dataset)
         direction = rv.direction if hasattr(rv, "direction") else OptDir.none
 
         # Points since the column's birth (history reconciliation stamps the

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import bencher as bn
-from bencher.render import agent_guide, main as render_main
+from bencher.render import _agent_guide, _prog, main as render_main
 
 GUIDE = Path(bn.__file__).parent / "AGENT_GUIDE.md"
 
@@ -39,12 +39,21 @@ def test_help_points_at_guide(capsys):
     assert "bencher guide" in " ".join(capsys.readouterr().out.split())
 
 
+def test_help_lists_every_command(capsys):
+    # `bencher --help` is where a new user looks; each command must show there.
+    with pytest.raises(SystemExit):
+        render_main(["--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    for command in ("guide", "compare", "ab", "evidence-rows", "publish", "stamp", "source-index"):
+        assert f"{_prog()} {command} " in text, command
+
+
 def test_module_docstring_points_at_guide():
     assert "bencher guide" in (bn.__doc__ or "")
 
 
 def test_every_bn_name_in_guide_exists():
-    names = set(re.findall(r"\bbn\.(\w+)", agent_guide()))
+    names = set(re.findall(r"\bbn\.(\w+)", _agent_guide()))
     assert names, "the guide names no bn.* API"
     assert [n for n in sorted(names) if not hasattr(bn, n)] == []
 
@@ -88,7 +97,7 @@ def _sized_result(offset: float):
 def test_guide_claim_line_is_one_that_compare_writes(tmp_path):
     from bencher.evidence import write_evidence
 
-    quoted = re.search(r"evidence then has a line such as\s+`` (.+?) ``", agent_guide(), re.DOTALL)
+    quoted = re.search(r"evidence then has a line such as\s+`` (.+?) ``", _agent_guide(), re.DOTALL)
     assert quoted, "the guide quotes no claim line"
     pattern = re.sub(r"\\?\d+(\\\.\d+)?", r"\\d+(?:\\.\\d+)?", re.escape(quoted.group(1)))
     md = tmp_path / "evidence.md"
