@@ -439,9 +439,55 @@ def reconcile(
     if renames:
         ds_old = ds_old.rename(renames)
 
-    merged = xr.concat([ds_old, fresh], "over_time")
+    merged = _concat_keep_dim_coords(ds_old, fresh)
     _restore_sentinel_fill(merged, current_cols)
     return merged, columns, retired, events
+
+
+def _dim_coords(ds: xr.Dataset) -> dict[str, xr.DataArray]:
+    """Non-index coords that lie along one dim other than ``over_time``.
+
+    A points sweep stores each real input as such a coord (``a(point)``): the
+    label on ``point`` fixes its value, so it does not change over time.
+    """
+    return {
+        name: coord
+        for name, coord in ds.coords.items()
+        if name not in ds.indexes and coord.ndim == 1 and coord.dims[0] != "over_time"
+    }
+
+
+def _concat_keep_dim_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
+    """Concat two runs along ``over_time`` and keep per-label coords one-dimensional.
+
+    A plain concat gives a per-label coord an ``over_time`` dim, filled with NaN
+    where a run did not have the label (a points list that changed). Drop those
+    coords from both sides, concat with an outer join (a label that a run did not
+    measure is empty there), then assign the union of the label -> value maps back.
+    """
+    old_coords, fresh_coords = _dim_coords(ds_old), _dim_coords(fresh)
+    merged = xr.concat(
+        [
+            ds_old.drop_vars(list(old_coords)),
+            fresh.drop_vars(list(fresh_coords)),
+        ],
+        "over_time",
+        join="outer",
+    )
+    for name in {**old_coords, **fresh_coords}:
+        parts = [c[name] for c in (old_coords, fresh_coords) if name in c]
+        dim = parts[-1].dims[0]
+        if dim not in merged.dims or any(p.dims[0] != dim for p in parts):
+            continue
+        by_label: dict[Any, Any] = {}
+        for part in parts:
+            by_label.update(zip(part[dim].values.tolist(), part.values.tolist(), strict=True))
+        labels = merged[dim].values.tolist()
+        if not all(label in by_label for label in labels):
+            continue
+        values = np.asarray([by_label[label] for label in labels], dtype=parts[-1].dtype)
+        merged = merged.assign_coords({name: (dim, values, dict(parts[-1].attrs))})
+    return merged
 
 
 def _restore_sentinel_fill(merged: xr.Dataset, current_cols: dict[str, Any]) -> None:

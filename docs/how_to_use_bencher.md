@@ -128,6 +128,9 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
   runs `points x mode x repeat`.
 - Plots are categorical: one bar per point. For a line or a surface over the real inputs,
   read `res.to_xarray()` and plot it yourself.
+- With `over_time=True`, a run with a changed points list joins the same history. A point
+  that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
+  one value per point. Keep the same list for each run to get a full history.
 
 ## The Subsampling Divisions System
 

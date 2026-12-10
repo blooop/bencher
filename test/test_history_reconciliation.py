@@ -735,5 +735,73 @@ class TestDataVarColumns(unittest.TestCase):
         assert set(cols) == {"pos_x", "pos_y", "a"}
 
 
+class _PointsWorker(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), units="m")
+    b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    cost = bn.ResultFloat(units="s")
+
+    def benchmark(self):
+        self.cost = self.a * 10 + self.b
+
+
+_POINTS = [{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}, {"a": 0.5, "b": 0.6}]
+
+
+def _points_history(lists, input_vars_of=lambda pts: [bn.PointsSweep(pts)]):
+    """Run one over_time history with one run for each entry of *lists*."""
+    tag = f"points-history-{uuid.uuid4().hex}"
+    res = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for i, pts in enumerate(lists):
+            bench = _PointsWorker().to_bench(
+                BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+            )
+            res = bench.plot_sweep(
+                "points history",
+                input_vars=input_vars_of(pts),
+                result_vars=["cost"],
+                time_src=f"ev{i}",
+            )
+    return res.to_xarray()
+
+
+def test_points_list_change_keeps_point_coords():
+    """A changed points list joins the history; the input coords stay one value per point."""
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    ds = _points_history([_POINTS, _POINTS, swapped])
+    assert ds.sizes["over_time"] == 3
+    assert ds.sizes["point"] == 4
+    assert ds["a"].dims == ("point",)
+    assert ds["b"].dims == ("point",)
+    assert not np.isnan(ds["a"].values).any()
+    assert sorted(ds["a"].values.tolist()) == [0.1, 0.3, 0.5, 0.7]
+    cost = ds["cost"].squeeze(drop=True)
+    new_point = cost.sel(point=cost["point"][ds["a"].values == 0.7].item())
+    old_point = cost.sel(point=cost["point"][ds["a"].values == 0.5].item())
+    assert np.isnan(new_point.isel(over_time=[0, 1]).values).all()
+    assert not np.isnan(new_point.isel(over_time=2).values).any()
+    assert np.isnan(old_point.isel(over_time=2).values).all()
+
+
+def test_points_history_with_the_same_list_has_no_empty_cells():
+    ds = _points_history([_POINTS, _POINTS])
+    assert ds.sizes["point"] == 3
+    assert ds["a"].dims == ("point",)
+    assert list(ds["a"].values) == [0.1, 0.3, 0.5]
+    assert not np.isnan(ds["cost"].values).any()
+
+
+def test_grid_history_is_unchanged():
+    def grid(_pts):
+        return [_PointsWorker.param.a.with_sample_values([0.1, 0.2])]
+
+    ds = _points_history([None, None], input_vars_of=grid)
+    assert set(ds["cost"].dims) == {"a", "repeat", "over_time"}
+    assert ds.sizes["a"] == 2
+    assert ds.sizes["over_time"] == 2
+    assert not np.isnan(ds["cost"].values).any()
+
+
 if __name__ == "__main__":
     unittest.main()
