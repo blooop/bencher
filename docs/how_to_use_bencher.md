@@ -1116,7 +1116,9 @@ bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candi
 - Rows with equal inputs become repeats of one point, in row order. A point with fewer
   rows is padded with NaN; claims count only the real samples.
 - The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
-  imported tables pair by their inputs in `bencher compare`.
+  imported tables pair by their inputs in `bencher compare`. The label of a point lists
+  the inputs in `input_vars` order, so give the same order on both sides (for a real
+  sweep: the key order of its points).
 - A result name given as a string becomes a `ResultFloat` with no direction. A result
   variable must be a `ResultFloat` or `ResultBool`; another type raises `TypeError`.
 - A missing column, a table with no rows, an empty input value, a result column that is
