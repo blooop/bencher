@@ -10,6 +10,7 @@ from bencher.results.composable_container.composable_container_base import (
     ComposableContainerBase,
     ComposeType,
 )
+from bencher.utils import rerun_application_id
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -405,12 +406,15 @@ class ComposableContainerRerun(ComposableContainerBase):
 
     View types are inferred from Rerun archetype metadata. Pass ``view_kinds`` to
     :meth:`append` when a recording needs an explicit override.
+
+    ``application_id`` goes through :func:`bencher.utils.rerun_application_id`, so a
+    character that rerun does not keep becomes ``-`` instead of a hashed rename.
     """
 
     container: list[RerunRecording] = field(default_factory=list)
     output_path: str | Path | None = None
     name: str | None = None
-    application_id: str = "bencher/composed"
+    application_id: str = "bencher_composed"
 
     @staticmethod
     def _to_recording(
@@ -539,7 +543,7 @@ class ComposableContainerRerun(ComposableContainerBase):
 
         items = self._read_items()
         recording = rr.RecordingStream(
-            self.application_id,
+            rerun_application_id(self.application_id),
             make_default=False,
             make_thread_default=False,
         )
