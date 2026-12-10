@@ -444,13 +444,14 @@ def _cells(values) -> xr.DataArray:
 
 
 def test_precision_line_has_no_exponent():
-    """A half-width of 250% or 31000 ns reads as a plain number, not 2.5e+02."""
-    line = _precision_line("y", _metric_precision(_cells([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]])))
-    assert "e+" not in line, line
-    assert "±250%" in line, line
+    """A half-width of 76000 ns or 0.00001% reads as a plain number, not 7.6e+04."""
     big = _metric_precision(_cells([[-10000.0, 20000.0, 5000.0], [-10000.0, 20000.0, 5000.0]]))
     line = _precision_line("y", big, "ns")
-    assert "e+" not in line, line
+    assert "±76000 ns" in line, line
+    tight = _metric_precision(_cells([[1.0, 1 + 1e-9, 1 - 1e-9]] * 2))
+    line = _precision_line("y", tight)
+    assert "e-" not in line, line
+    assert re.search(r"±0\.0000\d+%", line), line
 
 
 def test_precision_line_of_one_cell_says_cell():
@@ -458,3 +459,13 @@ def test_precision_line_of_one_cell_says_cell():
     assert "1 cell;" in line, line
     assert "Bonferroni over 1 cell;" in line, line
     assert "1 cells" not in line, line
+
+
+def test_precision_of_a_mean_near_zero_is_in_its_units():
+    """A mean of 1e-12 with a spread of 1 is zero within its noise: no percent of it."""
+    precision = _metric_precision(
+        _cells([[1 + 1e-12, -1 + 1e-12, 1 + 1e-12, -1 + 1e-12], [9.0, 10.0, 11.0, 10.0]])
+    )
+    assert precision["median_ci_half_width_percent"] is None
+    line = _precision_line("y", precision, "m")
+    assert "%" not in line.split(";")[1], line

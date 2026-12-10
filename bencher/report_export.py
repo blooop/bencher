@@ -132,7 +132,9 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
         samples = row[ok]
         half = t_ppf(1.0 - alpha / 2.0, n - 1) * float(samples.std(ddof=1)) * math.sqrt(2.0 / n)
         mean = float(samples.mean())
-        percent = 100.0 * half / abs(mean) if mean != 0 else None
+        # A mean inside its own half-width is zero within the noise: a percent of it
+        # says nothing (1e-12 +- 1 would print 1e14 %).
+        percent = 100.0 * half / abs(mean) if abs(mean) > half else None
         judged.append((half, percent, n, index))
     occupied = counts[counts > 0]
     precision: dict = {
@@ -151,7 +153,7 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
     halves = [h for h, _, _, _ in judged]
     percents = [p for _, p, _, _ in judged if p is not None]
     precision["median_ci_half_width"] = _finite_or_none(float(np.median(halves)))
-    # Percent only when every judged cell has a nonzero mean, so the cells compare alike.
+    # Percent only when every judged cell has a mean clear of 0, so the cells compare alike.
     by_percent = len(percents) == len(judged)
     if by_percent:
         precision["median_ci_half_width_percent"] = _finite_or_none(float(np.median(percents)))
