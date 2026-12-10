@@ -563,8 +563,11 @@ class Bench(BenchPlotServer):
                 plotting for every ``plot_sweep`` call that uses that config — including calls
                 nested inside benchmark functions you don't control.
             repeats (int, optional): Number of times to evaluate each parameter combination.
-                ``None`` (default) uses ``run_cfg.repeats``. When set, bencher applies it to a
-                copy of ``run_cfg``; the caller's object keeps its own value.
+                ``None`` (default) uses ``run_cfg.repeats``. When set, it overrides
+                ``run_cfg.repeats``, including the count that ``bn.run`` or ``BenchRunner`` set
+                for each level, so leave it ``None`` inside a benchmark function a runner calls.
+                Bencher applies it to a copy of ``run_cfg``; the caller's object keeps its own
+                value.
 
         Returns:
             BenchResult: An object containing all the benchmark data and results
