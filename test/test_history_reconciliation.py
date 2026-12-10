@@ -803,5 +803,57 @@ def test_grid_history_is_unchanged():
     assert not np.isnan(ds["cost"].values).any()
 
 
+def _cost_at(ds, a):
+    """The cost of the point whose input ``a`` is *a*, one value per run."""
+    cost = ds["cost"].squeeze("repeat", drop=True)
+    return cost.sel(point=cost["point"][ds["a"].values == a].item()).values
+
+
+class _MixedPointsWorker(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 10.0))
+    s = bn.StringSweep(["x", "a_long_value"])
+    cost = bn.ResultFloat()
+
+    def benchmark(self):
+        self.cost = float(self.a) + len(self.s)
+
+
+def test_points_history_input_coords_keep_old_values_of_another_dtype():
+    """An older run's input value is not cast to the newest run's narrower dtype."""
+    tag = f"points-dtype-{uuid.uuid4().hex}"
+    lists = [[{"a": 1.5, "s": "a_long_value"}], [{"a": 2, "s": "x"}]]
+    for i, pts in enumerate(lists):
+        bench = _MixedPointsWorker().to_bench(
+            BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+        )
+        res = bench.plot_sweep(
+            "points dtype",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert sorted(ds["a"].values.tolist()) == [1.5, 2.0]
+    assert sorted(ds["s"].values.tolist()) == ["a_long_value", "x"]
+
+
+def test_points_history_input_coords_of_mixed_kinds_keep_their_values():
+    """A number in one run and a str in another stay a number and a str."""
+    from bencher.history import _concat_keep_dim_coords  # noqa: PLC0415
+
+    def run(t, label, value):
+        return xr.Dataset(
+            {"cost": (("point", "over_time"), [[1.0]])},
+            coords={"point": [label], "over_time": [t], "a": ("point", np.asarray([value]))},
+        )
+
+    merged = _concat_keep_dim_coords(run(0, "p1", 3), run(1, "p2", "x"))
+    assert merged["a"].values.tolist() == [3, "x"]
+    merged = _concat_keep_dim_coords(run(0, "p1", True), run(1, "p2", 2.5))
+    assert merged["a"].values.tolist() == [True, 2.5]
+    assert isinstance(merged["a"].values[0], (bool, np.bool_))
+
+
 if __name__ == "__main__":
     unittest.main()

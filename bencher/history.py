@@ -460,6 +460,19 @@ def _dim_coords(ds: xr.Dataset) -> dict[Hashable, xr.DataArray]:
     }
 
 
+def _common_dtype(parts: list[xr.DataArray]) -> np.dtype:
+    """A dtype that holds the values of every run: an older run may hold a wider
+    value (``1.5`` before ``2``, a longer str) than the newest run's dtype. Values of
+    different kinds (a str and a number, a bool and a float) stay as they are."""
+    kinds = {p.dtype.kind for p in parts}
+    if len(kinds) == 1 or kinds <= {"i", "u", "f"}:
+        try:
+            return np.result_type(*(p.dtype for p in parts))
+        except TypeError:
+            pass
+    return np.dtype(object)
+
+
 def _concat_keep_dim_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
     """Concat two runs along ``over_time`` and keep per-label coords one-dimensional.
 
@@ -488,7 +501,7 @@ def _concat_keep_dim_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset
         labels = merged[dim].values.tolist()
         if not all(label in by_label for label in labels):
             continue
-        values = np.asarray([by_label[label] for label in labels], dtype=parts[-1].dtype)
+        values = np.asarray([by_label[label] for label in labels], dtype=_common_dtype(parts))
         merged = merged.assign_coords({name: (dim, values, dict(parts[-1].attrs))})
     return merged
 
