@@ -48,7 +48,7 @@ from bencher.regression import (
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 # Re-exported: these lived here before bencher.verdict split them out.
-from bencher.verdict import _finite_value, _verdict
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
@@ -235,12 +235,14 @@ def _cells(
     cand_ds: xr.Dataset,
     run_cfg: BenchRunCfg,
     regressed_cells: list[dict],
+    unclear_cells: list[dict],
 ) -> list[dict]:
-    """The metric's ``cells``: ``_cell_changes``, with the regressed cells from detection.
+    """The metric's ``cells``: ``_cell_changes``, with the cells detection flagged.
 
     Regression detection decides which cells regressed (it runs the metric's own
     method). A cell it did not flag never reads ``regressed`` here, so the cells
-    shown always agree with the metric's verdict.
+    shown always agree with the metric's verdict. A cell detection lists as
+    ``size_unclear`` reads ``changed, size not clear``.
     """
     if reg.variable not in base_ds or reg.variable not in cand_ds:
         return []
@@ -249,8 +251,13 @@ def _cells(
     )
     for cell in cells:
         # Detection keeps an input that one side swept at one value; the cell drops it.
-        if any(all(r.get(k) == v for k, v in cell["inputs"].items()) for r in regressed_cells):
+        def flagged(found: list[dict], cell: dict = cell) -> bool:
+            return any(all(r.get(k) == v for k, v in cell["inputs"].items()) for r in found)
+
+        if flagged(regressed_cells):
             cell["verdict"] = REGRESSED
+        elif flagged(unclear_cells):
+            cell["verdict"] = CHANGED_SIZE_NOT_CLEAR
         elif cell["verdict"] == REGRESSED:
             cell["verdict"] = "unchanged"
     return cells
@@ -309,14 +316,17 @@ def compare_results(
 
         ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
         or any cell of the grid did (regression detection checks each cell); else
-        ``improved`` when the mean or any cell improved; else ``unchanged``.
+        ``changed, size not clear`` when a cell's interval clears 0 and reaches past
+        the margin while its mean does not pass it (not a regression: it never fails
+        a run); else ``improved`` when the mean or any cell improved; else
+        ``unchanged``. ``summary`` counts the metrics by verdict.
         ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
         each input cell with a candidate sample (a cell the baseline lacks is
         ``not judged``; empty with fewer than 2 cells): ``inputs``,
         ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
-        ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, and ``verdict``.
-        ``cells_total``, ``cells_regressed``, ``cells_improved`` and
-        ``cells_not_judged`` count them.
+        ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, ``noise`` and
+        ``verdict``. ``cells_total``, ``cells_regressed``, ``cells_improved``,
+        ``cells_size_unclear`` and ``cells_not_judged`` count them.
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
         names of the scalar metrics that only one side declares. When the sides
@@ -395,19 +405,31 @@ def compare_results(
     ]
     claim_of = {c["variable"]: c for c in claims if c["baseline"] is not None}
     metrics = []
-    counts = {"improved": 0, "regressed": 0, "unchanged": 0}
+    counts = {"improved": 0, "regressed": 0, CHANGED_SIZE_NOT_CLEAR: 0, "unchanged": 0}
     regressed_cells: dict[str, list[dict]] = {}
+    unclear_cells: dict[str, list[dict]] = {}
     for r in report.results:
         if r.cell is not None and r.regressed:
             regressed_cells.setdefault(r.variable, []).append(r.cell)
+        elif r.cell is not None and r.size_unclear:
+            unclear_cells.setdefault(r.variable, []).append(r.cell)
     for r in report.results:
         if r.cell is not None:  # one metric per variable; cells are details of it
             continue
-        cells = _cells(r, base_ds, cand_ds, run_cfg, regressed_cells.get(r.variable, []))
+        cells = _cells(
+            r,
+            base_ds,
+            cand_ds,
+            run_cfg,
+            regressed_cells.get(r.variable, []),
+            unclear_cells.get(r.variable, []),
+        )
         cell_verdicts = [c["verdict"] for c in cells]
         verdict = _verdict(r.to_dict())
         if verdict == "regressed" or r.variable in regressed_cells:
             verdict = "regressed"
+        elif CHANGED_SIZE_NOT_CLEAR in cell_verdicts:
+            verdict = CHANGED_SIZE_NOT_CLEAR
         elif IMPROVED in cell_verdicts:
             verdict = "improved"
         counts[verdict] += 1
@@ -425,6 +447,7 @@ def compare_results(
             "cells_total": len(cells),
             "cells_regressed": cell_verdicts.count(REGRESSED),
             "cells_improved": cell_verdicts.count(IMPROVED),
+            "cells_size_unclear": cell_verdicts.count(CHANGED_SIZE_NOT_CLEAR),
             "cells_not_judged": cell_verdicts.count(_NOT_JUDGED),
         }
         if (claim := claim_of.get(r.variable)) is not None:

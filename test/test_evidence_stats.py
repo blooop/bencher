@@ -178,7 +178,14 @@ EXISTING_METRIC_KEYS = {
     "verdict",
 }
 
-CELL_METRIC_KEYS = {"cells", "cells_total", "cells_regressed", "cells_improved", "cells_not_judged"}
+CELL_METRIC_KEYS = {
+    "cells",
+    "cells_total",
+    "cells_regressed",
+    "cells_improved",
+    "cells_size_unclear",
+    "cells_not_judged",
+}
 
 
 def test_compare_adds_a_change_record_and_keeps_every_existing_key():
@@ -198,7 +205,7 @@ def test_compare_adds_a_change_record_and_keeps_every_existing_key():
     assert change["ci_low"] == pytest.approx(-0.09)
     assert change["ci_high"] == pytest.approx(-0.09)
     assert change["stat_verdict"] == "improved"
-    assert set(cmp["summary"]) == {"improved", "regressed", "unchanged"}
+    assert set(cmp["summary"]) == {"improved", "regressed", "changed, size not clear", "unchanged"}
 
 
 def test_the_margin_is_the_regression_percentage():
@@ -266,7 +273,7 @@ def test_a_categorical_sweep_is_a_table_not_a_chart():
         _shift(-0.3, input_vars=("mode",), repeats=3, noisy=True),
     )
     assert "```mermaid" not in md
-    assert "| mode | before | after | change | 95% CI |" in md
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in md
     rows = re.findall(r"^\| (eco|normal|sport) \|.*\|$", md, re.MULTILINE)
     assert rows == ["eco", "normal", "sport"]
     eco = re.search(r"^\| eco \|.*$", md, re.MULTILINE)[0]
@@ -494,6 +501,16 @@ def test_a_category_table_renders_one_line_per_row():
     assert table.splitlines()[-1].startswith("| eco | 1.05 | 0.55 | -0.5 | [")
 
 
+def test_a_category_table_says_its_interval_is_for_one_row_alone():
+    # The worst-cell line uses an interval corrected for the number of cells, so it can
+    # give the same cell a wider interval and another word: the table says why.
+    change = unpaired_change(np.array([1.0, 1.1]), np.array([0.5, 0.6]), "minimize", 10.0)
+    plan = CategoryTable("mode", (CategoryRow("eco", 1.05, 0.55, change),))
+    table = category_table("m", None, plan)
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in table
+    assert "worst-cell line" in table.splitlines()[1]
+
+
 def test_a_metric_with_no_direction_that_falls_decreased():
     before = np.array([1.0, 2.0, 3.0])
     change = paired_change(before, before - 1.0, direction="none", margin_percent=10.0)
@@ -642,10 +659,34 @@ def test_cell_changes_mirrors_for_maximize_and_no_direction():
 
 
 def test_a_move_inside_the_margin_is_unchanged():
-    cand = [[10.0, 10.1, 9.9], [10.8, 10.81, 10.79], [10.0, 10.1, 9.9]]
+    cand = [[10.0, 10.1, 9.9], [10.5, 10.51, 10.49], [10.0, 10.1, 9.9]]
     cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
     assert cells[1]["verdict"] == "unchanged"
-    assert cells[1]["ci_low"] > 0  # clear of 0, but inside the ±10% margin
+    assert 0 < cells[1]["ci_low"] < cells[1]["ci_high"] < 1.0  # clear of 0, inside ±10%
+
+
+def test_a_clear_move_whose_size_is_unclear_has_its_own_word():
+    # +8%: the interval clears 0 and reaches past the 10% margin, the mean does not.
+    cand = [[10.0, 10.1, 9.9], [10.8, 10.81, 10.79], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "changed, size not clear"
+    assert 0 < cells[1]["ci_low"] < 1.0 < cells[1]["ci_high"]
+
+
+def test_compare_cells_say_their_interval_uses_repeat_noise_only():
+    # Compare has one run on each side, so there is no estimate of the run-to-run noise.
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert {c["noise"] for c in cells} == {"repeat noise only"}
+
+
+def test_a_clear_move_from_a_zero_baseline_is_judged_on_its_absolute_change():
+    zero = [[0.0, 0.01, -0.01]] * 3
+    cand = [[0.0, 0.01, -0.01], [2.0, 2.01, 1.99], [0.0, 0.01, -0.01]]
+    cells = _cell_changes(_cells_da(zero), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["baseline_mean"] == 0.0
+    assert cells[1]["change_percent"] is None
+    assert cells[1]["verdict"] == "regressed"
 
 
 def test_cell_changes_lists_each_candidate_cell_and_drops_baseline_only_cells():
