@@ -698,22 +698,21 @@ class FutureCache:
         """Return True when the cache's database file is gone, for example after ``clear_all()``."""
         return self.cache is not None and not Path(self.cache.directory, DBNAME).is_file()
 
-    def close_deleted(self) -> None:
-        """Close a cache whose database file is gone: shut down the executor, close the connection.
+    def close_db(self) -> None:
+        """Close the cache's sqlite connection; the next cache access opens it again.
 
-        ``close()`` is not safe here: its ``if self.cache:`` reads the cache length,
-        and that read opens the deleted database file again.
+        Unlike :meth:`close`, this leaves the executor alone, so it never waits
+        on jobs that are still running (a sweep that raised can leave some).
         """
-        if self.executor is not None:
-            self.executor.shutdown()
-            self.executor = None
+        # `is not None`, not truthiness: a diskcache Cache has __len__, so an
+        # empty cache (a sweep that raised before it stored a sample) is falsy
+        # and its open sqlite connection would never be closed.
         if self.cache is not None:
             self.cache.close()
 
     def close(self) -> None:
         """Close the cache and shutdown the executor if they exist."""
-        if self.cache:
-            self.cache.close()
+        self.close_db()
         if self.executor:
             self.executor.shutdown()
             self.executor = None

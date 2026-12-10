@@ -906,10 +906,16 @@ class Bench(BenchPlotServer):
         try:
             return self._run_sweep(bench_cfg, run_cfg, time_src, sample_order)
         finally:
-            # The benchmark_inputs and history caches each hold an open sqlite
-            # connection. Close them when the sweep ends, also when it raises;
-            # the next sweep on this Bench opens them again on first access.
-            self._collector.close_caches()
+            # The benchmark_inputs, history and sample caches each hold an open
+            # sqlite connection. Close them when the sweep ends, also when it
+            # raises; the next sweep on this Bench opens them again on first access.
+            # The nested finally closes the sample cache also when a collector
+            # cache fails to close.
+            try:
+                self._collector.close_caches()
+            finally:
+                if self.sample_cache is not None:
+                    self.sample_cache.close_db()
 
     def _run_sweep(
         self,
@@ -918,7 +924,7 @@ class Bench(BenchPlotServer):
         time_src: datetime | None,
         sample_order: SampleOrder,
     ) -> BenchResult:
-        """Body of :meth:`run_sweep`; the caller closes the collector caches."""
+        """Body of :meth:`run_sweep`; the caller closes the collector and sample caches."""
         timings = SweepTimings()
 
         if self.sample_cache is not None and self.sample_cache.database_missing():
@@ -926,7 +932,7 @@ class Bench(BenchPlotServer):
             # would reconnect to the deleted file and fail, so close the old cache (a
             # failed sweep can leave its executor running) and let the code below open
             # a new one.
-            self.sample_cache.close_deleted()
+            self.sample_cache.close()
             self.sample_cache = None
 
         if caches_disabled_by_env():
