@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
   lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
   `logging.getLogger("bencher").setLevel(logging.DEBUG)`.
+- `print_bench_inputs` and `print_bench_results` log at DEBUG too, so at INFO they
+  show nothing.
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
