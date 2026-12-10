@@ -96,6 +96,25 @@ def test_samples_layout_is_capped(n, cap, count):
     assert stub.trust_seen == [False] * (count - 1) + [True]
 
 
+def test_samples_cap_counts_only_recorded_time_points():
+    # A result var that only the last 3 runs recorded: the cap must not spend its
+    # picks on time points that have no value and then skip them.
+    stub = _Stub(CAP)
+    rv = ResultString()
+    rv.name = "v"
+    ds = _string_ds(N_TIME)
+    ds["v"].values[: N_TIME - 3] = "NAN"
+
+    def render_or_skip(dataset, result_var, **kwargs):
+        if dataset[result_var.name].item() == "NAN":
+            return None
+        return stub.render(dataset, result_var, **kwargs)
+
+    row = stub._pane_over_time_samples(ds, rv, render_or_skip)
+
+    assert _bold_labels(row) == [str(TIMES[i]) for i in range(N_TIME - 3, N_TIME)]
+
+
 def test_issue_script_shape_gives_cap_children():
     stub = _Stub(CAP)
     rv = ResultString()
@@ -119,6 +138,17 @@ def test_grid_layout_is_capped(tmp_path, n, count):
     shown = [p.object for p in row.select(pn.pane.Markdown) if p.object.startswith("rec")]
     assert shown == [f"rec{i}" for i in HoloviewResult.subsample_indices(n, CAP)]
     assert shown[-1] == f"rec{n - 1}"
+
+
+def test_grid_cap_counts_only_recorded_time_points(tmp_path):
+    rv = ResultRerun(container=_label)
+    rv.name = "v"
+    ds = _file_ds(tmp_path, N_TIME, ".txt", lambda p, i: p.write_text(f"rec{i}", encoding="utf-8"))
+    ds["v"].values[: N_TIME - 3] = "NAN"
+    row = _Stub(CAP)._pane_over_time_grid(ds, rv)
+
+    shown = [p.object for p in row.select(pn.pane.Markdown) if p.object.startswith("rec")]
+    assert shown == [f"rec{i}" for i in range(N_TIME - 3, N_TIME)]
 
 
 @pytest.mark.parametrize(("n", "count"), [(N_TIME, CAP), (5, 5)])

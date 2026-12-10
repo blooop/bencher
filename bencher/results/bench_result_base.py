@@ -1128,21 +1128,28 @@ class BenchResultBase:
             return range(n)
         return np.unique(np.linspace(0, n - 1, max_points, dtype=int)).tolist()
 
-    def _over_time_points(self, dataset: xr.Dataset) -> list[tuple[int, str]]:
+    def _over_time_points(
+        self, dataset: xr.Dataset, recorded: Callable[[int], bool] | None = None
+    ) -> list[tuple[int, str]]:
         """The over_time points a pane layout renders, as ``(index, label)`` pairs.
 
         Capped at ``bench_cfg.max_slider_points`` with :meth:`subsample_indices`, the
-        same cap the HoloViews over_time slider uses. The newest time point is always
-        kept and always last: a slider opens on it, and ``_pane_over_time_samples``
+        same cap the HoloViews over_time slider uses. The newest time point that
+        *recorded* accepts is always kept and always last: a slider opens on it, and ``_pane_over_time_samples``
         trusts a legacy index cell only at that index. Each label comes from the
         index it is paired with, so a label never names a time point it does not show.
+
+        A layout that skips missing time points passes *recorded*, and the cap picks
+        among the indices it accepts. Otherwise the picks could land on time points
+        the layout then skips, and hide ones that have a value.
         """
         time_vals = dataset.coords["over_time"].values
         is_datetime = np.issubdtype(dataset.coords["over_time"].dtype, np.datetime64)
-        indices = self.subsample_indices(len(time_vals), self.bench_cfg.max_slider_points)
+        candidates = [i for i in range(len(time_vals)) if recorded is None or recorded(i)]
+        picks = self.subsample_indices(len(candidates), self.bench_cfg.max_slider_points)
         return [
             (idx, str(pd.to_datetime(time_vals[idx])) if is_datetime else str(time_vals[idx]))
-            for idx in indices
+            for idx in (candidates[p] for p in picks)
         ]
 
     def _pane_over_time_slider(
@@ -1263,8 +1270,11 @@ class BenchResultBase:
 
             render = partial(rrd_file_to_pane, width=result_var.width, height=result_var.height)
 
+        def recorded(idx: int) -> bool:
+            return self._over_time_filepath(dataset, result_var, idx) is not None
+
         items = []
-        for idx, label in self._over_time_points(dataset):
+        for idx, label in self._over_time_points(dataset, recorded):
             filepath = self._over_time_filepath(dataset, result_var, idx)
             if filepath is None:
                 continue
@@ -1312,10 +1322,15 @@ class BenchResultBase:
         """
         pass_trust = _accepts_keyword(plot_callback, "legacy_trusted")
         items = []
-        # The true last index, not the last of the subsample: the subsample always
-        # keeps it, and the legacy-index trust below is about the final *run*.
+        # The true last index, not the last of the subsample: the subsample keeps it
+        # when it has a value, and the legacy-index trust below is about the final *run*.
         final_idx = dataset.sizes["over_time"] - 1
-        for idx, label in self._over_time_points(dataset):
+
+        def recorded(idx: int) -> bool:
+            value = self.zero_dim_da_to_val(dataset.isel(over_time=idx)[result_var.name])
+            return not result_is_missing(result_var, value)
+
+        for idx, label in self._over_time_points(dataset, recorded):
             trust_kwargs = {"legacy_trusted": idx == final_idx} if pass_trust else {}
             pane = plot_callback(
                 dataset=dataset.isel(over_time=idx),
