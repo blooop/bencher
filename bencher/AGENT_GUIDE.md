@@ -49,7 +49,8 @@ from inside `benchmark()`; `bn.save_result(res, "run.pkl")` saves a result.
 
   ```python
   pts = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
-  res = bench.plot_sweep("confirm", input_vars=[bn.PointsSweep(pts)], result_vars=["time"])
+  res = bench.plot_sweep("confirm", input_vars=[bn.PointsSweep(pts)], result_vars=["time"],
+                         run_cfg=bn.BenchRunCfg(repeats=35))
   ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
   ```
 
