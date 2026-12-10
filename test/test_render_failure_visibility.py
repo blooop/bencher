@@ -217,5 +217,57 @@ class TestRegressionOverlayFailureIsVisible(unittest.TestCase):
         )
 
 
+class _CountingSweep(bn.ParametrizedSweep):
+    """Counts its samples, so a test can see that the sweep ran to the end."""
+
+    calls = 0
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=3)
+    y = bn.ResultFloat()
+
+    def benchmark(self):
+        _CountingSweep.calls += 1
+        self.y = self.x * 2
+
+
+def _raising_plot_callback(_res):
+    raise ValueError("bad plot callback")
+
+
+def _good_plot_callback(_res):
+    return pn.pane.Markdown("GOOD_PLOT_CALLBACK")
+
+
+class TestPlotCallbackFailureIsVisible(unittest.TestCase):
+    """A raising ``plot_callbacks`` entry must not abort a sweep after sampling."""
+
+    def test_raising_callback_leaves_a_pane_and_keeps_the_good_one(self):
+        _CountingSweep.calls = 0
+        bench = bn.Bench("plot_callback_failure", _CountingSweep())
+        bench.add_plot_callback(_raising_plot_callback)
+        bench.add_plot_callback(_good_plot_callback)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            res = bench.plot_sweep(
+                "cb",
+                input_vars=["x"],
+                result_vars=["y"],
+                run_cfg=bn.BenchRunCfg(cache_samples=False),
+            )
+            plotted = res.plot()
+        assert _CountingSweep.calls == 3
+        assert any(issubclass(w.category, RenderFailedWarning) for w in caught)
+
+        texts = _pane_texts(plotted)
+        joined = "\n".join(texts)
+        assert "failed to render" in joined
+        assert "Plot callback '_raising_plot_callback' failed to render" in joined
+        assert "bad plot callback" in joined
+        assert "GOOD_PLOT_CALLBACK" in texts
+
+        report_texts = "\n".join(_pane_texts(bench.report.pane))
+        assert "failed to render" in report_texts
+        assert "GOOD_PLOT_CALLBACK" in report_texts
+
+
 if __name__ == "__main__":
     unittest.main()

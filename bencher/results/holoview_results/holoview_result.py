@@ -4,8 +4,6 @@ from functools import partial
 from itertools import product as iterproduct
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from bencher.optional_deps import PLOTTING_INSTALLED, hv, pn
 from bencher.results.bench_result_base import ReduceType
 from bencher.results.pane_result import PaneResult
@@ -368,17 +366,6 @@ class HoloviewResult(PaneResult):
         else:
             new_ds[std_var] = var_of_means**0.5
         return new_ds
-
-    @staticmethod
-    def subsample_indices(n: int, max_points: int | None) -> range | list[int]:
-        """Return evenly-spaced indices into a length-*n* array.
-
-        Always includes the first and last index.  When *max_points* is
-        ``None`` or >= *n*, returns ``range(n)`` (no subsampling).
-        """
-        if max_points is None or n <= max_points:
-            return range(n)
-        return np.unique(np.linspace(0, n - 1, max_points, dtype=int)).tolist()
 
     def _build_time_holomap(
         self,
