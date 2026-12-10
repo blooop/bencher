@@ -384,6 +384,18 @@ def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
     return da
 
 
+def _held_points(ds: xr.Dataset, dim: Hashable, names: list[str]) -> set:
+    """The labels along *dim* where any of the variables *names* has a value."""
+    labels: set = set()
+    for name in names:
+        if name in ds and dim in ds[name].dims:
+            da = ds[name]
+            other = [d for d in da.dims if d != dim]
+            has = da.notnull().any(dim=other) if other else da.notnull()
+            labels |= set(da[dim].values[has.values].tolist())
+    return labels
+
+
 def points_only_one_side_holds(
     base: xr.Dataset, cand: xr.Dataset, names: list[str]
 ) -> dict[str, list]:
@@ -395,19 +407,29 @@ def points_only_one_side_holds(
     """
     out: dict[str, list] = {"baseline_only": [], "candidate_only": []}
     for dim in sorted(shared_points_dims(base, cand), key=str):
-        held = []
-        for ds in (base, cand):
-            labels = set()
-            for name in names:
-                if name in ds and dim in ds[name].dims:
-                    da = ds[name]
-                    other = [d for d in da.dims if d != dim]
-                    has = da.notnull().any(dim=other) if other else da.notnull()
-                    labels |= set(da[dim].values[has.values].tolist())
-            held.append(labels)
+        held = [_held_points(ds, dim, names) for ds in (base, cand)]
         out["baseline_only"] += sorted(held[0] - held[1], key=str)
         out["candidate_only"] += sorted(held[1] - held[0], key=str)
     return out
+
+
+def keep_shared_points(
+    base: xr.Dataset, cand: xr.Dataset, names: list[str]
+) -> tuple[xr.Dataset, xr.Dataset, bool]:
+    """*base* and *cand* with only the points both hold, on each shared points dim.
+
+    One filter for every part of a compare, so the cells counted for the
+    family-wise level, the cells judged and the cells shown are the same. Returns
+    ``(base, cand, no_shared_point)``; *no_shared_point* is True when a shared
+    points dim has no point that both sides hold.
+    """
+    no_shared_point = False
+    for dim in sorted(shared_points_dims(base, cand), key=str):
+        both = _held_points(base, dim, names) & _held_points(cand, dim, names)
+        no_shared_point |= not both
+        base = base.isel({dim: np.array([v in both for v in base[dim].values.tolist()])})
+        cand = cand.isel({dim: np.array([v in both for v in cand[dim].values.tolist()])})
+    return base, cand, no_shared_point
 
 
 def _mangled_name(name: str, meta: dict, taken: set[str]) -> str:
