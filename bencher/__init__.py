@@ -13,17 +13,9 @@ block below gives type checkers and IDEs the same names, and
 """
 
 import importlib
-import importlib.metadata
 import sys
 import types
 import warnings
-
-# Bound eagerly: the lazy ``__getattr__`` below refuses dunder names, and the metadata
-# lookup is stdlib only, so the light import stays light.
-try:
-    __version__ = importlib.metadata.version("holobench")
-except importlib.metadata.PackageNotFoundError:  # a source tree that is not installed
-    __version__ = "0+unknown"
 
 # matplotlib.projections warns at import time when it cannot import
 # mpl_toolkits.mplot3d, which disables *matplotlib's* 3D projection. Bencher only
@@ -36,6 +28,8 @@ import typing as _typing
 from typing import Any as _Any
 
 if _typing.TYPE_CHECKING:
+    __version__: str  # resolved by __getattr__ on first use
+
     from .bench_cfg import ShowMode as ShowMode
     from .bench_plot_server import BenchPlotServer as BenchPlotServer
     from .bench_report import (
@@ -581,6 +575,15 @@ def __getattr__(name: str) -> _Any:
             value = getattr(importlib.import_module(".utils_rerun", __name__), name)
         except ModuleNotFoundError:
             value = _requires_rerun(name)
+    elif name == "__version__":
+        # Looked up on first use: importing importlib.metadata at module scope made a
+        # bare ``import bencher`` about six times slower. The distribution is holobench.
+        from importlib import metadata
+
+        try:
+            value = metadata.version("holobench")
+        except metadata.PackageNotFoundError:  # a source tree, not installed
+            value = "0+unknown"
     elif not name.startswith("__"):
         # A submodule not imported yet: the eager __init__ imported nearly all of them,
         # so ``bencher.results.foo`` worked without an explicit import.
@@ -597,7 +600,7 @@ def __getattr__(name: str) -> _Any:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *__all__})
+    return sorted({*globals(), *__all__, "__version__"})
 
 
 # ``run`` and ``sprt`` are functions with the same names as the submodules that define
