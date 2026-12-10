@@ -29,7 +29,7 @@ _CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
 
 # The default name of the dim of a points sweep (``bn.PointsSweep``). It lives here so
 # this light module needs no import of the sweep classes.
-POINTS_DIM = "point"
+_POINTS_DIM = "point"
 
 
 def _value_text(value: object) -> str:
@@ -55,7 +55,7 @@ def _cell_label(cell: Mapping[str, object]) -> str:
     parts = []
     for k, v in cell.items():
         text = _value_text(v)
-        parts.append(text if k == POINTS_DIM and "=" in text else f"{k}={text}")
+        parts.append(text if k == _POINTS_DIM and "=" in text else f"{k}={text}")
     return ", ".join(parts)
 
 

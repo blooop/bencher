@@ -55,13 +55,13 @@ from bencher.sample_order import SampleOrder
 from bencher.source_link import source_of
 from bencher.sweep_executor import (
     SweepExecutor,
-    resolve_point_inputs,
+    _resolve_point_inputs,
     validate_declared_vars,
     worker_kwargs_wrapper,
 )
 from bencher.sweep_timings import SweepTimings, phase_timer
 from bencher.utils import AGG_FN_MAP, AggFn, normalize_agg_fn, params_to_str, resolve_aggregate
-from bencher.variables.inputs import IntSweep, PointsSweep
+from bencher.variables.inputs import IntSweep, PointsSweep, _point_keys
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 from bencher.variables.results import ResultHmap
 from bencher.variables.sweep_base import hash_sha1
@@ -473,7 +473,7 @@ class Bench(BenchPlotServer):
                 raise ValueError(  # noqa: TRY004
                     f"sweep_sequential() cannot sweep the points sweep '{iv.name}': its points "
                     "are not one input to group with others. Pass the sweep variables of its "
-                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                    f"inputs ({', '.join(_point_keys(iv))}) as input_vars instead."
                 )
         results = []
         for it in range(iterations):
@@ -710,7 +710,7 @@ class Bench(BenchPlotServer):
         input_vars_in, result_vars_in, const_vars_in = validate_declared_vars(
             input_vars_in, result_vars_in, const_vars_in
         )
-        const_vars_in = resolve_point_inputs(
+        const_vars_in = _resolve_point_inputs(
             input_vars_in,
             const_vars_in,
             explicit_const=const_vars is not None,
@@ -2039,7 +2039,7 @@ class Bench(BenchPlotServer):
                 raise ValueError(  # noqa: TRY004
                     f"optimize() cannot search over the points sweep '{iv.name}': a list of "
                     "chosen points is not a search space. Pass the sweep variables of its "
-                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                    f"inputs ({', '.join(_point_keys(iv))}) as input_vars instead."
                 )
 
         if isinstance(const_vars_in, dict):

@@ -49,7 +49,7 @@ from bencher.job import (
     normalize_catch,
 )
 from bencher.results.bench_result import BenchResult
-from bencher.variables.inputs import IntSweep, PointsSweep
+from bencher.variables.inputs import IntSweep, PointsSweep, _point_coords, _point_units
 from bencher.variables.results import (
     _MEDIA_RESULT_TYPES,
     DATA_VAR_RESULT_TYPES,
@@ -209,13 +209,13 @@ def _materialize_dataset_value(result_value: Any) -> str:
     return materialize_blob(payload, cache_dir)
 
 
-def assign_point_coords(ds: xr.Dataset, input_vars: list) -> xr.Dataset:
+def _assign_point_coords(ds: xr.Dataset, input_vars: list) -> xr.Dataset:
     """Add the real inputs of each :class:`PointsSweep` as coordinates along its dim."""
     for iv in input_vars:
         if not isinstance(iv, PointsSweep):
             continue
-        for key, values in iv.point_coords().items():
-            attrs = {"units": iv.point_units[key]} if key in iv.point_units else {}
+        for key, values in _point_coords(iv).items():
+            attrs = {"units": units[key]} if key in (units := _point_units(iv)) else {}
             ds = ds.assign_coords({key: (iv.name, values, attrs)})
     return ds
 
@@ -323,7 +323,7 @@ class ResultCollector:
 
         bench_res = BenchResult(bench_cfg)
         bench_res.ds = xr.Dataset(data_vars=data_vars, coords=dims_cfg.coords)
-        bench_res.ds = assign_point_coords(bench_res.ds, bench_cfg.input_vars)
+        bench_res.ds = _assign_point_coords(bench_res.ds, bench_cfg.input_vars)
         # Record the blob cache dir here, where the dataset that will hold the
         # blob cells is created, rather than only at the end of a sweep: the same
         # collect_cache_dir() call decides where _materialize_dataset_value writes
