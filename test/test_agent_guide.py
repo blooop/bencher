@@ -68,3 +68,30 @@ def test_docs_hook_writes_llms_txt_only_on_html_success(tmp_path, exception, fmt
     assert out.exists() == written
     if written:
         assert out.read_bytes() == GUIDE.read_bytes()
+
+
+class _Sized(bn.ParametrizedSweep):
+    size = bn.IntSweep(default=1, bounds=(1, 3))
+    cost = bn.ResultFloat(units="s", claim="< 5")
+    offset = 0.0
+
+    def benchmark(self):
+        self.cost = self.size * 0.5 + self.offset
+
+
+def _sized_result(offset: float):
+    _Sized.offset = offset
+    bench = _Sized().to_bench(bn.BenchRunCfg(cache_samples=False, repeats=5))
+    return bench.plot_sweep("sized", input_vars=["size"], result_vars=["cost"])
+
+
+def test_guide_claim_line_is_one_that_compare_writes(tmp_path):
+    from bencher.evidence import write_evidence
+
+    quoted = re.search(r"evidence then has a line such as\s+`` (.+?) ``", agent_guide(), re.DOTALL)
+    assert quoted, "the guide quotes no claim line"
+    pattern = re.sub(r"\\?\d+(\\\.\d+)?", r"\\d+(?:\\.\\d+)?", re.escape(quoted.group(1)))
+    md = tmp_path / "evidence.md"
+    write_evidence(_sized_result(0.0), _sized_result(0.1), markdown_path=md)
+    lines = [line.removeprefix("- ") for line in md.read_text(encoding="utf-8").splitlines()]
+    assert any(re.fullmatch(pattern, line) for line in lines), (pattern, lines)
