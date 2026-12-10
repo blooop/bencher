@@ -138,8 +138,8 @@ class BenchRunCfg(BenchPlotSrvCfg):
         # Or set an exact sample count directly:
         run_cfg = BenchRunCfg(samples_per_var=20)
 
-    Subsampling Divisions-to-samples mapping
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    .. rubric:: Subsampling Divisions-to-samples mapping
+
     ========= ======= ========= ======= ========= =======
     Divisions Samples Divisions Samples Divisions Samples
     ========= ======= ========= ======= ========= =======
