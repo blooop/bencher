@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `adaptive` method imported scipy after the sweep and raised. Now, without scipy, it
   skips only its drift test (the details say `drift=not checked`) and still runs its
   step test, and a warning before the sweep says so.
+- **An `optimise` run on a light install stops before the first sample**, with
+  `FullInstallRequiredError` and a hint to use `optimise=0`; before, it sampled the
+  whole sweep and then raised.
 
 ## [2.3.0] - 2026-11-25
 
