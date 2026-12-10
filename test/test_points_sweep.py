@@ -138,7 +138,7 @@ def test_numpy_scalars_give_the_same_label_and_cache_key():
         [{"a": np.float64(0.1), "b": np.int64(2), "mode": np.str_("x"), "flag": np.bool_(True)}]
     )
     p, q = plain.values()[0], numpy.values()[0]
-    assert str(p) == str(q) == "a=0.1, b=2, mode='x', flag=True"
+    assert str(p) == str(q) == "a=0.1, b=2, flag=True, mode='x'"
     assert type(q.inputs["a"]) is float
     assert type(q.inputs["b"]) is int
     assert hash_sha1(p.inputs) == hash_sha1(q.inputs)
@@ -180,6 +180,28 @@ def test_two_nan_points_are_duplicates():
 def test_key_order_of_a_point_does_not_change_its_label():
     ps = bn.PointsSweep([{"a": 0.1, "b": 0.2}, {"b": 0.4, "a": 0.3}])
     assert [str(v) for v in ps.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
+
+
+def test_the_label_and_sweep_hash_do_not_depend_on_the_key_order_of_the_first_point():
+    """The label is the key that compare, history and regression detection pair points
+    on, so two sweeps of the same points must give the same labels and the same hash
+    whatever key order the caller wrote. The real inputs keep the caller's order."""
+    ab = bn.PointsSweep([{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}])
+    ba = bn.PointsSweep([{"b": 0.2, "a": 0.1}, {"b": 0.4, "a": 0.3}])
+    assert [str(v) for v in ba.values()] == ["a=0.1, b=0.2", "a=0.3, b=0.4"]
+    assert [str(v) for v in ab.values()] == [str(v) for v in ba.values()]
+    assert ab.hash_persistent() == ba.hash_persistent()
+    assert ba.point_keys() == ["b", "a"]
+    assert list(ba.values()[0].inputs) == ["b", "a"]
+
+
+def test_a_key_order_swap_pairs_every_point_in_compare():
+    random.seed(3)
+    base = _shifted(POINTS, 0.0)
+    cand = _shifted([{"b": p["b"], "a": p["a"]} for p in POINTS], 0.0)
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert metric["change"]["n"] == len(POINTS)
 
 
 @pytest.mark.parametrize(
@@ -529,6 +551,39 @@ def test_bool_nan_and_negative_zero_points_run_and_stay_distinct():
     assert np.signbit(x[1])
     assert not np.signbit(x[2])
     assert ds["out"].values.ravel().tolist() == [1.0, 0.0, 0.0]
+
+
+def test_a_bool_input_stays_a_real_bool_on_the_point_dim(tmp_path):
+    """``to_pandas()`` of a points result must give the real inputs back, so that the
+    table imports to the same labels. A bool input became the strings 'True'/'False'."""
+    points = [{"flag": True, "x": 0.5}, {"flag": False, "x": 0.5}]
+    res = _edge_bench().plot_sweep("bool", input_vars=[bn.PointsSweep(points)], result_vars=["out"])
+    ds = res.to_xarray()
+    assert ds["flag"].dtype == bool
+    assert ds["flag"].values.tolist() == [True, False]
+    df = res.to_pandas()
+    assert df["flag"].tolist() == [True, False]
+    assert all(type(v) is bool for v in df["flag"].tolist())
+    path = bn.save_result(res, tmp_path / "bool.pkl")
+    loaded = bn.load_result(path)
+    assert loaded.to_xarray()["flag"].values.tolist() == [True, False]
+
+
+def test_plots_report_and_history_work_with_a_bool_point_input(tmp_path):
+    pytest.importorskip("panel")
+    points = [{"flag": True, "x": 0.5}, {"flag": False, "x": 0.5}]
+    tag = f"points-bool-{uuid.uuid4().hex}"
+    for i in range(2):
+        res = _edge_bench(repeats=2, over_time=True, clear_history=(i == 0), run_tag=tag)
+        res = res.plot_sweep(
+            "bool", input_vars=[bn.PointsSweep(points)], result_vars=["out"], time_src=f"ev{i}"
+        )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert ds["flag"].values.tolist() == [True, False]
+    assert res.to_auto_plots() is not None
+    out = bn.render_report(bn.save_result(res, tmp_path / "bool.pkl"), tmp_path / "report")
+    assert out.stat().st_size > 0
 
 
 def test_one_point_list_runs():
