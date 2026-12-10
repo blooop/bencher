@@ -130,6 +130,24 @@ class TestFailureIsVisible(unittest.TestCase):
         markers = [p.object for p in panes if isinstance(p, pn.pane.Markdown)]
         assert any("Plot callback '_failing_plot' failed to render" in m for m in markers), markers
 
+    def test_failing_callback_with_a_bad_repr_leaves_a_pane(self):
+        """The pane name reads ``__name__`` first; a ``__repr__`` that raises is never called."""
+
+        class _BadRepr:
+            __name__ = "bad_repr_plot"
+
+            def __call__(self, _res, **_kwargs):
+                raise RuntimeError("synthetic plot failure")
+
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panes = self.res.to_auto(plot_list=[_BadRepr()])
+        markers = [p.object for p in panes if isinstance(p, pn.pane.Markdown)]
+        assert any("Plot callback 'bad_repr_plot' failed to render" in m for m in markers), markers
+
 
 class TestReportRenderFailureHelper(unittest.TestCase):
     def test_helper_warns_and_returns_a_pane(self):
