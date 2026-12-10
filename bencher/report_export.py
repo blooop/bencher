@@ -130,11 +130,13 @@ def _metric_precision(da: xr.DataArray) -> dict | None:
         n = int(ok.sum())
         if n < 2:  # noqa: PLR2004 - two samples are the fewest that estimate the noise
             continue
-        samples = row[ok]
+        # Scaled so that the squares in std() do not overflow for samples near 1e200.
+        scale = float(np.abs(row[ok]).max()) or 1.0
+        samples = row[ok] / scale
         if n not in t_by_n:
             t_by_n[n] = t_ppf(1.0 - alpha / 2.0, n - 1)
-        half = t_by_n[n] * float(samples.std(ddof=1)) * math.sqrt(2.0 / n)
-        mean = float(samples.mean())
+        half = t_by_n[n] * float(samples.std(ddof=1)) * scale * math.sqrt(2.0 / n)
+        mean = float(samples.mean()) * scale
         # A mean inside its own half-width is zero within the noise: a percent of it
         # says nothing (1e-12 +- 1 would print 1e14 %).
         percent = 100.0 * half / abs(mean) if abs(mean) > half else None

@@ -512,3 +512,10 @@ def test_precision_half_width_is_exact():
     assert precision["median_ci_half_width"] == pytest.approx(6.245222263494576, rel=1e-9)
     assert precision["worst_cell"]["ci_half_width"] == pytest.approx(6.245222263494576, rel=1e-9)
     assert precision["median_ci_half_width_percent"] == pytest.approx(62.45222263494576, rel=1e-9)
+
+
+def test_precision_of_huge_values_does_not_crash_the_line():
+    """Samples near 1e200 overflow a plain std (x**2 = inf); the sweep must still log."""
+    precision = _metric_precision(_cells([[1e200, 2e200, 3e200]] * 2))
+    assert precision["median_ci_half_width"] is not None
+    assert "cannot be told from repeat noise" in _precision_line("y", precision)
