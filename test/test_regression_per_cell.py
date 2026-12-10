@@ -334,3 +334,16 @@ def test_a_cell_on_a_young_baseline_notifies_and_does_not_block():
     assert len(rows) == 1
     assert "†" in rows[0]
 
+
+def test_the_report_subtitle_counts_metrics_not_cell_records():
+    # 20 cells, one regressed: one pooled record and one cell record for one metric.
+    from types import SimpleNamespace
+
+    from bencher.results.bench_result import BenchResult
+
+    report = _detect(_grid(shift=0.30))
+    assert len(report.results) == 2
+    stub = SimpleNamespace(regression_report=report, regression_overlay_vars=list)
+    section = BenchResult._regression_section(stub)
+    assert "1 of 1 metric(s) regressed" in section[0].object
+
