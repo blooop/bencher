@@ -328,6 +328,34 @@ def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
     return {(dim, frozenset(names)) for dim, names in by_dim.items()}
 
 
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
+def collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
+    """*ds_old* with each input coord of a points dim back to one value per point.
+
+    A plain concat (the code before points histories kept their coords) gave an
+    input coord an ``over_time`` dim, filled with NaN where a run did not have the
+    point. The label of a point fixes its value, so keep the first value of each.
+    """
+    for name, coord in _dim_coords(fresh).items():
+        dim = coord.dims[0]
+        if name not in ds_old.coords or set(ds_old[name].dims) != {"over_time", dim}:
+            continue
+        old = ds_old[name].transpose(dim, "over_time")
+        values = []
+        for row in old.values.tolist():
+            present = [v for v in row if not _is_nan(v)]
+            values.append(present[0] if present else np.nan)
+        # Infer the dtype from the values: a str coord filled with NaN is an object
+        # array, and the newest run's dtype may be too narrow for an older value.
+        ds_old = ds_old.drop_vars(name).assign_coords(
+            {name: (dim, np.asarray(values), dict(old.attrs))}
+        )
+    return ds_old
+
+
 def shared_points_dims(a: xr.Dataset, b: xr.Dataset) -> set[Hashable]:
     """Points dims that *a* and *b* share, with the same input coords along each."""
     return {dim for dim, _ in _points_dims(a) & _points_dims(b)}

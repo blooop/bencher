@@ -33,6 +33,7 @@ from bencher.history import (
     data_var_columns,
     default_series_id,
     diff_summaries,
+    collapse_over_time_coords,
     incompatible_reason,
     last_seen_key,
     legacy_last_seen_key,
@@ -844,7 +845,8 @@ class ResultCollector:
                 logger.info("did not detect any historical data")
             else:
                 logger.info("loading historical data from cache")
-                ds_old = record["dataset"]
+                ds_old = collapse_over_time_coords(record["dataset"], dataset)
+                record = {**record, "dataset": ds_old}
                 execution_metadata = dict(record.get("event_metadata", {}))
                 incompatible = incompatible_reason(ds_old, dataset)
                 if incompatible:

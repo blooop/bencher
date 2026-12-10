@@ -832,6 +832,49 @@ def test_points_list_of_another_length_keeps_the_history(lists):
         assert np.isnan(cell[1]) == (a not in second_a)
 
 
+def test_points_list_kept_after_a_swap_keeps_the_history():
+    """After a swap the history has more points than the list; the next run still joins."""
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    ds = _points_history([_POINTS, swapped, swapped])
+    assert ds.sizes["over_time"] == 3
+    assert ds.sizes["point"] == 4
+    assert np.isnan(_cost_at(ds, 0.5)[1:]).all()
+    assert not np.isnan(_cost_at(ds, 0.7)[1:]).any()
+
+
+def test_points_history_written_by_a_plain_concat_still_joins(monkeypatch):
+    """A record whose input coord has an over_time dim (a plain concat after a swap,
+    as the code before this fix wrote it) joins the next run, with one value per point."""
+    import bencher.history as history  # noqa: PLC0415
+
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    tag = f"points-old-record-{uuid.uuid4().hex}"
+
+    def run(i, pts):
+        bench = _PointsWorker().to_bench(
+            BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+        )
+        return bench.plot_sweep(
+            "points old record",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            history,
+            "_concat_keep_dim_coords",
+            lambda old, fresh: xr.concat([old, fresh], "over_time", join="outer"),
+        )
+        run(0, _POINTS)
+        assert run(1, swapped).to_xarray()["a"].dims == ("over_time", "point")
+    ds = run(2, _POINTS).to_xarray()
+    assert ds.sizes["over_time"] == 3
+    assert ds["a"].dims == ("point",)
+    assert sorted(ds["a"].values.tolist()) == [0.1, 0.3, 0.5, 0.7]
+
+
 @pytest.mark.parametrize(
     "lists",
     [
