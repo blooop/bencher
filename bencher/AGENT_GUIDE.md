@@ -110,11 +110,12 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - Set `repeats` for a function with noise: `bn.run(example_fn, repeats=5)`. One sample is
   not a result.
 - After a sweep, read the line that bencher logs for each result. It gives the samples per
-  cell, and the smallest change in one cell that the noise between repeats does not hide:
-  `y: 30 samples per cell, 3 cells; a change under about ±3.1% in one cell cannot be told from repeat noise (worst cell ±3.6% at x=1.0; 95% Welch t interval, Bonferroni over 3 cells; repeat noise only, an offset between runs adds to this)`.
-  If the change you look for is smaller, add repeats. The line does not count an offset
-  between two runs (warm-up, machine load). `result_to_dict` gives the same numbers
-  under `precision`.
+  cell, and the change in the median cell that the noise between repeats hides:
+  `y: 30 samples per cell, 3 cells; in the median cell a change under about ±0.312 or ±3.1% cannot be told from repeat noise; plan for about twice that to find a change (worst cell ±0.361 or ±3.6% at x=1; 95% Welch t interval, Bonferroni over 3 cells; repeat noise only, an offset between runs adds to this)`.
+  The number is the bound of the interval, so a true change of that size is found only
+  about half the time. If the change you look for is less than about twice the number,
+  add repeats. The line does not count an offset between two runs (warm-up, machine
+  load). `result_to_dict` gives the same numbers under `precision`.
 - Make each independent parameter its own sweep variable, unless you run a list of chosen
   points; bencher builds the grid.
 - For history and regression checks, keep each run on the same history:
