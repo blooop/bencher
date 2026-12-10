@@ -13,6 +13,7 @@ import yaml
 from param import Integer, Number, Selector
 
 from bencher.variables.sweep_base import SUBSAMPLING_DIVISIONS_SAMPLES, SweepBase, shared_slots
+from bencher.verdict import POINTS_DIM
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -524,10 +525,6 @@ def _point_value(key: str, value: Any) -> Any:
             f"got {type(value).__name__}: {value!r}"
         )
     return value
-
-
-# The default name of the dim of a points sweep.
-POINTS_DIM = "point"
 
 
 class SweepPoint(str):
