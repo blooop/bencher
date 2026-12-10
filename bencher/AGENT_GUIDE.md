@@ -36,7 +36,9 @@ For other shapes:
   `best_value`). It needs `pip install "holobench[full]"` and a result variable with
   `direction=bn.OptDir.minimize` or `maximize`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
-  runs until the evidence decides and returns `PASS`, `FLAKY` or `INCONCLUSIVE`.
+  runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
+  `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
+  got there.
 - Bisection over commits, per-step logs and trajectories: use `git bisect`, a logger or a
   trajectory tool. Record only the per-run summary (a final error, a success flag) as a
   bencher result variable.
