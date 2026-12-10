@@ -417,7 +417,9 @@ class BenchResult(
             try:
                 row.append(plot_callback(self, override=override, **kwargs))
             except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                row.append(report_render_failure(f"Plot callback '{plot_callback.__name__}'", exc))
+                row.append(
+                    report_render_failure(f"Plot callback '{_callback_name(plot_callback)}'", exc)
+                )
 
         self.plt_cnt_cfg.print_debug = True
         if len(row.pane) == 0:

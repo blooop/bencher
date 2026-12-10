@@ -8,6 +8,7 @@ was written *missing plots* while every caller-visible signal still said success
 already know which plot should have been there.
 """
 
+import functools
 import unittest
 import warnings
 
@@ -120,6 +121,14 @@ class TestFailureIsVisible(unittest.TestCase):
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
             self.res.to_auto(plot_list=[_failing_plot])
+
+    def test_failing_partial_leaves_a_pane_named_after_the_function(self):
+        """A ``functools.partial`` has no ``__name__``; its failure must still show as a pane."""
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panes = self.res.to_auto(plot_list=[functools.partial(_failing_plot)])
+        markers = [p.object for p in panes if isinstance(p, pn.pane.Markdown)]
+        assert any("Plot callback '_failing_plot' failed to render" in m for m in markers), markers
 
 
 class TestReportRenderFailureHelper(unittest.TestCase):
