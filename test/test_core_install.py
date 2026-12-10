@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import pickle
 import subprocess
@@ -460,9 +461,17 @@ def test_a_run_that_asks_for_the_report_warns_before_the_sweep(tmp_path, core_en
     assert warning < proc.stderr.index("WORKER-CALL"), proc.stderr
 
 
-def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env):
-    probe = REPORT_PROBE.format(kwargs="save=False, show=False")
-    proc = _run([sys.executable, "-c", probe], tmp_path, core_env)
+@pytest.mark.parametrize(
+    ("kwargs", "no_show"),
+    [
+        ("save=False, show=False", ""),
+        # bn.run shows by default; BENCHER_NO_SHOW=1 turns that off.
+        ("", "1"),
+    ],
+)
+def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env, kwargs, no_show):
+    probe = REPORT_PROBE.format(kwargs=kwargs)
+    proc = _run([sys.executable, "-c", probe], tmp_path, {**core_env, "BENCHER_NO_SHOW": no_show})
     assert proc.returncode == 0, proc.stderr
     assert "report needs" not in proc.stderr, proc.stderr
 
@@ -497,3 +506,11 @@ def test_the_warning_names_the_option_that_avoids_the_report(tmp_path, core_env,
     proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
     (warning,) = [line for line in proc.stderr.splitlines() if "report needs" in line]
     assert option in warning, warning
+
+
+def test_a_full_install_does_not_warn_that_the_report_needs_it(caplog):
+    from bencher.bench_runner import _warn_if_report_needs_full_install
+
+    with caplog.at_level(logging.WARNING):
+        _warn_if_report_needs_full_install(save=True, show=True, export=True, publish=True)
+    assert "report needs" not in caplog.text
