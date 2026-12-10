@@ -87,7 +87,7 @@ takes precedence over the `time_src` argument.
 | `over_time` | `False` | "If true each time the function is called it will plot a timeseries of historical and the latest result." |
 | `clear_history` | `False` | "Clear historical results" |
 | `max_time_events` | `None` | "Maximum number of over_time events to retain. Oldest events are trimmed. Set to None for unlimited." |
-| `max_slider_points` | `10` | "Maximum number of time points shown in the over_time slider. Evenly subsampled (first and last always included). The aggregated tab still uses all data. Defaults to 10 to cap embed cost. Set to None for no subsampling." |
+| `max_slider_points` | `10` | "Maximum number of time points shown in the over_time slider, and in the over_time layouts of pane results (images, videos, rerun, strings, datasets). Evenly subsampled (first and last always included). The aggregated tab still uses all data. Defaults to 10 to cap embed cost. Set to None for no subsampling." |
 | `show_aggregated_time_tab` | `False` | "When over_time is active, show an 'All Time Points (aggregated)' tab alongside the per-time-point slider. Defaults to False for performance. Set True to enable the aggregation view." |
 | `on_history_reset` | `warn` | Policy for history-affecting schema changes detected at history-load time. `warn` logs a WARNING and continues; `error` raises `HistoryResetError` so a CI run can never silently lose a baseline; `ignore` logs at DEBUG only. Retained data is never deleted by any policy. |
 
