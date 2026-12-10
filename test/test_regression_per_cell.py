@@ -172,6 +172,15 @@ def test_an_improvement_in_one_cell_is_not_a_regression():
     assert not report.has_regressions
 
 
+def test_absolute_with_no_direction_warns_once_per_variable(caplog):
+    with caplog.at_level("WARNING", logger="bencher.regression"):
+        detect_regressions(
+            _grid(), _Cfg([_cost(OptDir.none)]), _RunCfg("absolute", regression_absolute=100.0)
+        )
+    warned = [r for r in caplog.records if "OptDir.none has no direction" in r.getMessage()]
+    assert len(warned) == 1
+
+
 def test_a_sweep_with_no_input_gives_the_same_report_as_before():
     rng = np.random.default_rng(0)
     values = 10.0 * (1.0 + 0.02 * rng.standard_normal((4, 5)))

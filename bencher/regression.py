@@ -1655,6 +1655,8 @@ def _check_cells(
             with_history = check_method not in _HISTORY_FREE_METHODS
             if with_history and time_means is None:
                 continue
+            if check_method == "absolute" and direction == OptDir.none:
+                continue
             result = _run_check(
                 check_method,
                 threshold,
