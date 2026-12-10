@@ -923,8 +923,10 @@ class Bench(BenchPlotServer):
 
         if self.sample_cache is not None and self.sample_cache.database_missing():
             # clear_all() deleted the cache directory under this live Bench. diskcache
-            # would reconnect to the deleted file and fail, so drop the old cache (the
-            # last sweep closed it) and let the code below open a new one.
+            # would reconnect to the deleted file and fail, so close the old cache (a
+            # failed sweep can leave its executor running) and let the code below open
+            # a new one.
+            self.sample_cache.close_deleted()
             self.sample_cache = None
 
         if caches_disabled_by_env():

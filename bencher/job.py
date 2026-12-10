@@ -698,6 +698,18 @@ class FutureCache:
         """Return True when the cache's database file is gone, for example after ``clear_all()``."""
         return self.cache is not None and not Path(self.cache.directory, DBNAME).is_file()
 
+    def close_deleted(self) -> None:
+        """Close a cache whose database file is gone: shut down the executor, close the connection.
+
+        ``close()`` is not safe here: its ``if self.cache:`` reads the cache length,
+        and that read opens the deleted database file again.
+        """
+        if self.executor is not None:
+            self.executor.shutdown()
+            self.executor = None
+        if self.cache is not None:
+            self.cache.close()
+
     def close(self) -> None:
         """Close the cache and shutdown the executor if they exist."""
         if self.cache:
