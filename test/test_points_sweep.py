@@ -273,6 +273,22 @@ def test_optimize_refuses_a_points_sweep():
         _bench().optimize(input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"], n_trials=2)
 
 
+def test_optimal_inputs_of_a_points_sweep_carry_the_real_inputs():
+    res = _bench().plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    [(iv, best)] = res.get_optimal_inputs(TwoInputs.param.cost, keep_existing_consts=False)
+    assert iv.name == "point"
+    assert best.inputs == {"a": 0.1, "b": 0.2}
+
+
+def test_sweep_sequential_refuses_a_points_sweep():
+    with pytest.raises(ValueError, match="points sweep 'point'"):
+        _bench().sweep_sequential(
+            input_vars=[bn.PointsSweep(POINTS), TwoInputs.param.mode],
+            result_vars=["cost"],
+            optimise_var=TwoInputs.param.cost,
+        )
+
+
 def test_auto_plots_and_optuna_plots_do_not_raise():
     pytest.importorskip("panel")
     res = _bench(repeats=2).plot_sweep(

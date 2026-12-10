@@ -35,6 +35,7 @@ from bencher.utils import (
     normalize_agg_fn,
 )
 from bencher.variables.inputs import (
+    PointsSweep,
     leading_subsampling_divisions,
     with_subsampling_divisions,
 )
@@ -653,6 +654,8 @@ class BenchResultBase:
             else:
                 logger.warning(f"values size: {da.coords[iv.name].values.size}")
                 output.append((iv, max(da.coords[iv.name].values[()])))
+            if isinstance(iv, PointsSweep):
+                output[-1] = (iv, next(p for p in iv.values() if p == output[-1][1]))
 
             logger.info(f"Maximum value of {iv.name}: {output[-1][1]}")
         if as_dict:
