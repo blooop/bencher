@@ -173,3 +173,27 @@ def test_a_point_one_earlier_run_left_out_is_still_judged():
     report = detect_regressions(ds, _Cfg(), _RunCfg())
     cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
     assert cells == [{"point": _label(POINTS[3])}]
+
+
+def test_compare_of_a_grid_against_a_points_list_is_not_comparable():
+    # A grid stores its inputs as dims, a points list as coords along one dim: the
+    # two cannot be stacked, so compare says so instead of stopping with an
+    # xarray error.
+    random.seed(15)
+    Bumped.bump = {}
+    bench = Bumped().to_bench(bn.BenchRunCfg(repeats=5, auto_plot=False))
+    grid = bench.plot_sweep(
+        "grid",
+        input_vars=[Bumped.param.a.with_samples(2), Bumped.param.b.with_samples(2)],
+        result_vars=["cost"],
+    )
+    points = _run([{"a": 0.0, "b": 0.0}, {"a": 1.0, "b": 1.0}], {})
+    for base, cand in [(grid, points), (points, grid)]:
+        comparison = compare_results(base, cand)
+        (metric,) = comparison["metrics"]
+        assert (metric["verdict"], metric["regressed"]) == ("not comparable", False)
+        assert "grid" in metric["reason"]
+        assert "points list" in metric["reason"]
+        assert comparison["summary"]["not comparable"] == 1
+        first = bn.evidence_markdown(base, cand, comparison=comparison).splitlines()[0]
+        assert f"1 not comparable ({metric['reason']})" in first
