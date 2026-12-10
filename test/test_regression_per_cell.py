@@ -430,3 +430,26 @@ def test_one_formatter_writes_every_cell_label():
     cell = {"obj": np.str_("mug"), "speed": np.float64(2.0), "n": 3, "gain": 0.30000000000000004}
     assert _cell_label(cell) == "obj=mug, speed=2, n=3, gain=0.3"
     assert _where(cell) == _cell_label(cell)
+
+
+@pytest.mark.parametrize("method", ["percentage", "adaptive"])
+def test_a_cell_whose_interval_holds_no_bad_move_runs_no_check(monkeypatch, method):
+    # A cell counts only when its interval lies on the bad side, so a check on a cell
+    # whose interval does not is wasted work: the adaptive check costs about 3 ms a
+    # cell, 30 s on a 100 x 100 grid. Only the moved cell runs its checks.
+    import bencher.regression as regression
+
+    calls = []
+    real = regression._run_check
+
+    def counting(check_method, *args, **kwargs):
+        calls.append(check_method)
+        return real(check_method, *args, **kwargs)
+
+    monkeypatch.setattr(regression, "_run_check", counting)
+    thresholds = {"regression_percentage": 10.0} if method == "percentage" else {}
+    report = _detect(_grid(shift=0.30, sigma=0.001), method, **thresholds)
+    assert [r.cell for r in report.results if r.cell is not None] == [
+        {"obj": "mug", "speed": 2.0}
+    ]
+    assert calls.count(method) <= 2  # the pooled mean and the moved cell, of 20 cells
