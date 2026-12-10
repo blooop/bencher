@@ -190,7 +190,7 @@ def validate_declared_vars(
     return input_vars, result_vars, const_vars
 
 
-def resolve_point_inputs(
+def _resolve_point_inputs(
     input_vars: list[param.Parameter],
     const_vars: list[list],
     *,
@@ -214,7 +214,7 @@ def resolve_point_inputs(
     Raises:
         ValueError: On any of the clashes above.
     """
-    from bencher.variables.inputs import PointsSweep
+    from bencher.variables.inputs import PointsSweep, _point_keys, _point_units
 
     points_sweeps = [iv for iv in input_vars if isinstance(iv, PointsSweep)]
     if not points_sweeps:
@@ -242,7 +242,7 @@ def resolve_point_inputs(
                 f"Points sweep name '{ps.name}' is also in const_vars. "
                 f"Give the points sweep another name."
             )
-        for key in ps.point_keys():
+        for key in _point_keys(ps):
             if key in other_inputs:
                 raise ValueError(
                     f"Point key '{key}' is also an input variable; a point sets it already. "
@@ -263,7 +263,7 @@ def resolve_point_inputs(
                     )
                 units = getattr(worker_inputs[key], "units", None)
                 if units is not None:
-                    ps.point_units[key] = units
+                    _point_units(ps)[key] = units
     kept = []
     for cv in const_vars:
         name = cv[0].name

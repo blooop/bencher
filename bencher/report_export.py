@@ -54,7 +54,7 @@ from bencher.regression import (
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 # Re-exported: these lived here before bencher.verdict split them out.
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
@@ -263,7 +263,7 @@ def _cells(
         if flagged(regressed_cells):
             cell["verdict"] = REGRESSED
         elif flagged(unclear_cells):
-            cell["verdict"] = CHANGED_SIZE_NOT_CLEAR
+            cell["verdict"] = _CHANGED_SIZE_NOT_CLEAR
         elif cell["verdict"] == REGRESSED:
             cell["verdict"] = "unchanged"
     return cells
@@ -457,7 +457,7 @@ def compare_results(
     ]
     claim_of = {c["variable"]: c for c in claims if c["baseline"] is not None}
     metrics = []
-    counts = {"improved": 0, "regressed": 0, CHANGED_SIZE_NOT_CLEAR: 0, "unchanged": 0}
+    counts = {"improved": 0, "regressed": 0, _CHANGED_SIZE_NOT_CLEAR: 0, "unchanged": 0}
     regressed_cells: dict[str, list[dict]] = {}
     unclear_cells: dict[str, list[dict]] = {}
     for r in results:
@@ -480,8 +480,8 @@ def compare_results(
         verdict = _verdict(r.to_dict())
         if verdict == "regressed" or r.variable in regressed_cells:
             verdict = "regressed"
-        elif CHANGED_SIZE_NOT_CLEAR in cell_verdicts:
-            verdict = CHANGED_SIZE_NOT_CLEAR
+        elif _CHANGED_SIZE_NOT_CLEAR in cell_verdicts:
+            verdict = _CHANGED_SIZE_NOT_CLEAR
         elif IMPROVED in cell_verdicts:
             verdict = "improved"
         counts[verdict] += 1
@@ -499,7 +499,7 @@ def compare_results(
             "cells_total": len(cells),
             "cells_regressed": cell_verdicts.count(REGRESSED),
             "cells_improved": cell_verdicts.count(IMPROVED),
-            "cells_size_unclear": cell_verdicts.count(CHANGED_SIZE_NOT_CLEAR),
+            "cells_size_unclear": cell_verdicts.count(_CHANGED_SIZE_NOT_CLEAR),
             "cells_not_judged": cell_verdicts.count(_NOT_JUDGED),
         }
         if (claim := claim_of.get(r.variable)) is not None:
