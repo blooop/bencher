@@ -354,10 +354,13 @@ def compare_results(
         ``changed, size not clear`` when a cell's interval clears 0 and reaches past
         the margin while its mean does not pass it (not a regression: it never fails
         a run); else ``improved`` when the mean or any cell improved; else
-        ``unchanged``. ``summary`` counts the metrics by verdict.
+        ``unchanged``. When the two sides swept points lists that share no point,
+        the verdict is ``not comparable`` with ``reason: "no shared point"``.
+        ``summary`` counts the metrics by verdict, with one key for each verdict.
         ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
-        each input cell with a candidate sample (a cell the baseline lacks is
-        ``not judged``; empty with fewer than 2 cells): ``inputs``,
+        each input cell with a candidate sample (a grid cell the baseline lacks is
+        ``not judged``; a point only one side measured is left out, see
+        ``unpaired``; empty with fewer than 2 cells): ``inputs``,
         ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
         ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, ``noise`` and
         ``verdict``. ``cells_total``, ``cells_regressed``, ``cells_improved``,
@@ -365,8 +368,8 @@ def compare_results(
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
         names of the scalar metrics that only one side declares. When the sides
-        swept other points lists, the verdict uses only the points that both sides
-        measured, and ``unpaired`` also has ``"points"``:
+        swept other points lists, the verdict, the intervals and the cells use only
+        the points that both sides measured, and ``unpaired`` also has ``"points"``:
         ``{"baseline_only": [...], "candidate_only": [...]}``, the labels of the
         points that were left out.
 
