@@ -75,8 +75,14 @@ class TestRerunApplicationId:
             assert ENTRY_NAME.fullmatch(app_id), app_id
             assert len(app_id) <= RERUN_APPLICATION_ID_MAX_LEN
 
-    def test_a_changed_name_gives_the_same_id_every_time(self):
-        assert rerun_application_id("bencher/MyBench") == rerun_application_id("bencher/MyBench")
+    def test_a_changed_name_gives_the_same_id_in_every_process(self):
+        # Written out by hand: a suffix seeded per process would not give this value.
+        assert rerun_application_id("bencher/MyBench") == "bencher-MyBench-c302d787"
+
+    def test_a_name_with_an_unpaired_surrogate_gets_an_id(self):
+        app_id = rerun_application_id("bench\udc80")
+        assert app_id.startswith("bench--")
+        assert ENTRY_NAME.fullmatch(app_id), app_id
 
     def test_an_empty_name_falls_back_to_bencher(self):
         assert rerun_application_id("") == "bencher"

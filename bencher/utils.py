@@ -351,7 +351,9 @@ def rerun_application_id(name: str) -> str:
         name
     ):
         return name
-    digest = hashlib.sha1(name.encode("utf-8"), usedforsecurity=False).hexdigest()
+    # "surrogatepass": a str may hold an unpaired surrogate, which plain utf-8 rejects.
+    data = name.encode("utf-8", "surrogatepass")
+    digest = hashlib.sha1(data, usedforsecurity=False).hexdigest()
     digest = digest[:_RERUN_APPLICATION_ID_DIGEST_LEN]
     keep = RERUN_APPLICATION_ID_MAX_LEN - _RERUN_APPLICATION_ID_DIGEST_LEN - 1
     return f"{_RERUN_APPLICATION_ID_DISALLOWED.sub('-', name)[:keep]}-{digest}"
