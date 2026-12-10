@@ -200,3 +200,30 @@ def test_a_result_bool_is_accepted():
     rv.name = "time"
     df = pd.DataFrame({"inflation": [0.1, 0.2], "speed": [1, 1], "time": [1.0, 0.0]})
     assert _import(df, result_vars=[rv]).to_xarray()["time"].dtype == np.float64
+
+
+class Tyre(bn.ParametrizedSweep):
+    inflation = bn.FloatSweep(default=0.3, bounds=(0.0, 1.0))
+    surface = bn.StringSweep(["dry", "wet"])
+    time = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    def benchmark(self):
+        self.time = 1.0 + self.inflation + (0.5 if self.surface == "wet" else 0.0)
+
+
+def test_an_imported_table_pairs_with_a_real_points_sweep_in_compare():
+    points = [{"inflation": 0.3, "surface": "wet"}, {"inflation": 0.7, "surface": "dry"}]
+    real = (
+        Tyre()
+        .to_bench(bn.BenchRunCfg(auto_plot=False, repeats=3, cache_results=False))
+        .plot_sweep("real", input_vars=[bn.PointsSweep(points)], result_vars=["time"])
+    )
+    df = real.to_pandas()
+    df["time"] = df["time"] * 1.1
+    imported = bn.BenchResult.from_dataframe(
+        df, input_vars=["inflation", "surface"], result_vars=[Tyre.param.time]
+    )
+    assert list(imported.to_xarray()["point"].values) == list(real.to_xarray()["point"].values)
+    (metric,) = compare_results(real, imported)["metrics"]
+    assert metric["change"]["n"] == 2
+    assert metric["change_percent"] == pytest.approx(10.0)
