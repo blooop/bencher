@@ -449,7 +449,5 @@ def test_a_cell_whose_interval_holds_no_bad_move_runs_no_check(monkeypatch, meth
     monkeypatch.setattr(regression, "_run_check", counting)
     thresholds = {"regression_percentage": 10.0} if method == "percentage" else {}
     report = _detect(_grid(shift=0.30, sigma=0.001), method, **thresholds)
-    assert [r.cell for r in report.results if r.cell is not None] == [
-        {"obj": "mug", "speed": 2.0}
-    ]
+    assert [r.cell for r in report.results if r.cell is not None] == [{"obj": "mug", "speed": 2.0}]
     assert calls.count(method) <= 2  # the pooled mean and the moved cell, of 20 cells
