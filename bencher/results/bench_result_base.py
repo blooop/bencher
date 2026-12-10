@@ -1096,8 +1096,8 @@ class BenchResultBase:
                 if isinstance(result_var, (ResultVideo, ResultImage)):
                     return self._pane_over_time_slider(dataset, result_var)
                 if isinstance(result_var, PANEL_TYPES):
-                    # Every *other* pane type renders one labelled pane per time
-                    # point.  Catching the whole family rather than listing members
+                    # Every *other* pane type renders one labelled pane per shown
+                    # time point.  Catching the whole family rather than listing members
                     # is the point: for these, the fall-through below is not a
                     # different layout, it is a crash — it hands `plot_callback` a
                     # dataset that still carries over_time, and a per-sample
@@ -1243,11 +1243,11 @@ class BenchResultBase:
         result_var: ResultRerun,
         pane_layout: PaneLayout = PaneLayout.grid,
     ) -> pn.Row | pn.Tabs | pn.pane.Markdown:
-        """Render over_time pane results as labelled panels, one per time point.
+        """Render over_time pane results as labelled panels, one per shown time point.
 
         Used for ResultRerun because rerun iframes do not work inside a
         Bokeh JS slider swap (the viewer fails to re-initialise). Under a tabs
-        layout each time point is a tab named by its label, open on the latest;
+        layout each shown time point is a tab named by its label, open on the latest;
         otherwise they sit side by side in a row.
 
         A container declared on the result var wins over the rerun viewer, the
