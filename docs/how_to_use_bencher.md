@@ -1122,7 +1122,8 @@ bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candi
   rows is padded with NaN; claims count only the real samples.
 - The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
   imported tables pair by their inputs in `bencher compare`, and so does an imported table
-  with the real sweep that `to_pandas()` came from. The label of a point lists the inputs
+  with a points sweep over the same inputs. Against a grid sweep, compare gives "not
+  comparable": import both sides, or sweep both with `bn.PointsSweep`. The label of a point lists the inputs
   sorted by name, so the order of `input_vars` does not change it.
 - A result name given as a string becomes a `ResultFloat` with no direction. A result
   variable must be a `ResultFloat` or `ResultBool`; another type raises `TypeError`.
