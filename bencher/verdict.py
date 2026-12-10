@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 _MINIMIZE = "minimize"
 _MAXIMIZE = "maximize"
 
+# The third verdict word: the interval of the change clears 0 but does not clear the
+# margin, so the data show a change and cannot say whether it matters. It never fails
+# a run and never counts as a regression.
+CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
+
 
 def cell_label(cell: Mapping[str, object]) -> str:
     """An input cell as text: ``object=mug, speed=1.0``."""
@@ -50,6 +55,9 @@ def _finite_value(value: object) -> float | None:
 def _verdict(reg: Mapping[str, object]) -> str:
     """Classify a metric movement as improved / regressed / unchanged.
 
+    A record with ``size_unclear`` (a cell whose interval clears 0 but not the
+    margin) reads :data:`CHANGED_SIZE_NOT_CLEAR`.
+
     *reg* follows the :meth:`~bencher.regression.RegressionResult.to_dict`
     contract. ``regressed`` comes straight from the detector (direction- and
     threshold-aware). An improvement is the mirror image — a beneficial-direction
@@ -73,6 +81,8 @@ def _verdict(reg: Mapping[str, object]) -> str:
     """
     if reg.get("regressed"):
         return "regressed"
+    if reg.get("size_unclear"):
+        return CHANGED_SIZE_NOT_CLEAR
     method = reg.get("method")
     if method == "absolute":
         improved = False
