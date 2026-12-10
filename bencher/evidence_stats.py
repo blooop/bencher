@@ -935,14 +935,14 @@ def verdict(
 ) -> Verdict:
     """Read an oriented CI ``[low, high]`` (positive = better) against ±*margin* (§4.3).
 
-    ========== ================================ ==========================
-    Verdict    Rule                             Detail
-    ========== ================================ ==========================
-    improved   L > 0 and U ≥ Δ
-    regressed  U < 0 and L ≤ −Δ
-    equivalent −Δ < L and U < Δ                 no change / small gain / small loss
+    ============ ====================================== ===================================
+    Verdict      Rule                                   Detail
+    ============ ====================================== ===================================
+    improved     L > 0 and U ≥ Δ
+    regressed    U < 0 and L ≤ −Δ
+    equivalent   −Δ < L and U < Δ                       no change / small gain / small loss
     inconclusive L ≤ 0 ≤ U and the CI crosses a margin
-    ========== ================================ ==========================
+    ============ ====================================== ===================================
 
     The spec's table writes U > Δ and L < −Δ; a CI that clears 0 and touches the
     margin exactly is called improved (regressed) here, so the table is total.
@@ -1069,7 +1069,7 @@ def infer_kind(base: np.ndarray, cand: np.ndarray) -> MetricKind:
 
 
 def default_margin(kind: MetricKind, base: np.ndarray) -> float:
-    """Spec §4.3 default Δ: 5 % relative, 5 pp for binary/fraction, 5 % of |mean| when signed.
+    """Spec §4.3 default Δ: 5 % relative, 5 pp for binary/fraction, 5 % of ``|mean|`` when signed.
 
     TODO: take the larger of this and twice the A/A noise floor of the metric.
     """

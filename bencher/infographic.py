@@ -677,7 +677,7 @@ _VIOLIN_N = 300
 def _beeswarm(y_in: np.ndarray, d_in: float, half_in: float) -> np.ndarray:
     """Deterministic beeswarm: x offsets (in) so dots of diameter *d_in* do not overlap.
 
-    Points are placed from the lowest value up, each at the smallest |x| that clears
+    Points are placed from the lowest value up, each at the smallest ``|x|`` that clears
     every dot already placed; a swarm wider than ±*half_in* is squeezed to fit.
     """
     n = len(y_in)

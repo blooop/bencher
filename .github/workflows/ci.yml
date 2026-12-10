@@ -30,6 +30,11 @@ jobs:
         run: |
           if [ "${{ matrix.environment }}" = py314 ]; then pixi update; fi
           pixi run -e ${{ matrix.environment }} ci
+      # `ci` runs `ruff format` and `ruff check --fix`, which rewrite files and exit 0.
+      # Fail here when they changed a tracked file, so unformatted or lint-failing code
+      # goes red. pixi.lock is left out because the py314 job runs `pixi update` above.
+      - name: Check that ci changed no tracked file
+        run: git diff --exit-code -- . ':(exclude)pixi.lock'
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
         with:
