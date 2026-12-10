@@ -4,6 +4,7 @@ import importlib.util
 import pickle
 import random
 import uuid
+from enum import Enum, IntEnum
 from typing import ClassVar
 
 import numpy as np
@@ -129,6 +130,19 @@ def test_points_that_differ_get_different_labels(points):
     ps = bn.PointsSweep(points)
     labels = [str(v) for v in ps.values()]
     assert len(set(labels)) == len(points)
+
+
+class Level(IntEnum):
+    low = 1
+
+
+class Colour(Enum):
+    red = "r"
+
+
+def test_an_int_enum_and_an_int_of_the_same_value_get_different_labels():
+    ps = bn.PointsSweep([{"m": Level.low}, {"m": 1}, {"m": Colour.red}])
+    assert [str(v) for v in ps.values()] == ["m=Level.low", "m=1", "m=Colour.red"]
 
 
 def test_two_nan_points_are_duplicates():
