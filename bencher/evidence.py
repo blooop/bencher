@@ -60,7 +60,7 @@ from bencher.change_stats import (
 )
 from bencher.claims import Claim, Threshold, Within
 from bencher.report_export import _snapshot_ds, compare_results
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -1322,7 +1322,7 @@ def _summary(comparison: dict) -> str:
         f"{counts['regressed']} regressed",
         f"{counts['unchanged']} unchanged",
     ]
-    if unclear := counts.get(CHANGED_SIZE_NOT_CLEAR, 0):
+    if unclear := counts.get(_CHANGED_SIZE_NOT_CLEAR, 0):
         parts.append(f"{unclear} changed (size not clear)")
     text = "metrics: " + ", ".join(parts)
     # Each metric judges each cell, so with two metrics a cell gives two cell results.
@@ -1373,7 +1373,7 @@ def _worst_cell_line(metric: dict) -> str | None:
         move = 0.0 if pct is None else (pct * sign if sign is not None else abs(pct))
         return (
             c["verdict"] == REGRESSED,
-            c["verdict"] == CHANGED_SIZE_NOT_CLEAR,
+            c["verdict"] == _CHANGED_SIZE_NOT_CLEAR,
             pct is not None,
             move,
         )

@@ -25,7 +25,7 @@ _MAXIMIZE = "maximize"
 # The third verdict word: the interval of the change clears 0 but does not clear the
 # margin, so the data show a change and cannot say whether it matters. It never fails
 # a run and never counts as a regression.
-CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
+_CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
 
 # The default name of the dim of a points sweep (``bn.PointsSweep``). It lives here so
 # this light module needs no import of the sweep classes.
@@ -82,7 +82,7 @@ def _verdict(reg: Mapping[str, object]) -> str:
     """Classify a metric movement as improved / regressed / unchanged.
 
     A record with ``size_unclear`` (a cell whose interval clears 0 but not the
-    margin) reads :data:`CHANGED_SIZE_NOT_CLEAR`.
+    margin) reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
 
     *reg* follows the :meth:`~bencher.regression.RegressionResult.to_dict`
     contract. ``regressed`` comes straight from the detector (direction- and
@@ -108,7 +108,7 @@ def _verdict(reg: Mapping[str, object]) -> str:
     if reg.get("regressed"):
         return "regressed"
     if reg.get("size_unclear"):
-        return CHANGED_SIZE_NOT_CLEAR
+        return _CHANGED_SIZE_NOT_CLEAR
     method = reg.get("method")
     if method == "absolute":
         improved = False

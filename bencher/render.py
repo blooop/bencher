@@ -255,6 +255,18 @@ def _render_parser() -> argparse.ArgumentParser:
             "AI agents: run `bencher guide` first; it says when to use bencher and when "
             "not to. Render a saved benchmark result to HTML (and optionally JSON)."
         ),
+        epilog=(
+            "other commands:\n"
+            f"  {_prog()} guide          when to use bencher and when not to\n"
+            f"  {_prog()} compare        diff two saved results into PR-ready evidence\n"
+            f"  {_prog()} ab             run a bench on the base revision and the work tree, then compare\n"
+            f"  {_prog()} evidence-rows  evidence from two kbench row files\n"
+            f"  {_prog()} publish        publish a frozen report directory\n"
+            f"  {_prog()} stamp          write or check the '# report:' line in source files\n"
+            f"  {_prog()} source-index   write source index pages for an uploaded report tree\n"
+            f"Run `{_prog()} <command> --help` for the options of one command."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("result_path", nargs="?", help="Path to a saved .pkl result")
     parser.add_argument("output_dir", nargs="?", help="Directory to write the report into")
@@ -438,7 +450,7 @@ def _run_subcommand(name: str, argv: list[str]) -> int:
     return publish_main(argv)
 
 
-def agent_guide() -> str:
+def _agent_guide() -> str:
     """Return the text of ``bencher/AGENT_GUIDE.md``: when to use bencher and when not to.
 
     It ships inside the package, so an installed copy has it with no docs checkout.
@@ -477,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
 
     if argv and argv[0] == "guide":
-        _write_utf8(agent_guide())
+        _write_utf8(_agent_guide())
         return 0
     if argv and argv[0] == "stamp":
         from bencher.source_link import main as stamp_main
