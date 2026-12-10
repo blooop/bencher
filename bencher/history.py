@@ -40,7 +40,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import Any, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 import numpy as np
 import xarray as xr
@@ -52,6 +52,9 @@ from bencher.variables.results import (
     ResultVec,
     result_missing_fill,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Hashable
 
 logger = logging.getLogger(__name__)
 
@@ -444,7 +447,7 @@ def reconcile(
     return merged, columns, retired, events
 
 
-def _dim_coords(ds: xr.Dataset) -> dict[str, xr.DataArray]:
+def _dim_coords(ds: xr.Dataset) -> dict[Hashable, xr.DataArray]:
     """Non-index coords that lie along one dim other than ``over_time``.
 
     A points sweep stores each real input as such a coord (``a(point)``): the
