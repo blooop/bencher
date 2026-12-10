@@ -91,7 +91,7 @@ def _beneficial(delta: float, direction: object) -> bool:
 
 
 def _delta_improved(reg: Mapping[str, object]) -> bool:
-    """Delta method: gate the improvement on |current - baseline| in absolute units.
+    """Delta method: gate the improvement on ``|current - baseline|`` in absolute units.
 
     Strict ``>`` to mirror :func:`~bencher.regression.detect_delta`'s
     ``delta > max_delta`` exactly (contrast :func:`_percent_improved`, which keeps
