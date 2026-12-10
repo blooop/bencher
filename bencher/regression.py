@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from bencher.change_stats import _mean_interval, _welch_interval
+from bencher.change_stats import MIN_SAMPLES, _mean_interval, _welch_interval
 from bencher.history import BIRTH_ATTR
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
@@ -1567,7 +1567,7 @@ def _cell_move_is_clear(
     cell mean (current samples against the history samples), or for ``absolute`` a
     t interval of the cell mean against the limit. The move is clear when the whole
     interval lies on the bad side of 0 (or of the limit). With no estimate of the
-    noise (one sample on each side) the check alone decides.
+    noise (one sample on each side) the cell is not judged: it never counts.
     """
     if check_method == "absolute":
         interval = _mean_interval(current, alpha)
@@ -1576,7 +1576,7 @@ def _cell_move_is_clear(
         interval = _welch_interval(historical, current, alpha)
         ref = 0.0
     if interval is None:
-        return True, "one sample per side: the threshold alone decides"
+        return False, "not judged: too few samples"
     _, low, high = interval
     if direction == OptDir.minimize:
         clear = low > ref
@@ -1603,8 +1603,11 @@ def _check_cells(
     dual_band_percentage: float,
     time_coord: np.ndarray,
     young: bool,
-) -> list[RegressionResult]:
+) -> tuple[list[RegressionResult], int]:
     """Run each check on every cell of the input grid; return the cells that regressed.
+
+    Also returns the count of cells that are not judged: with one sample on each
+    side (or no history) there is no estimate of the noise, so the cell never counts.
 
     A cell counts when its check fires on the cell mean and the move is clear of the
     cell's noise (:func:`_cell_move_is_clear`). Each cell's interval is at level
@@ -1614,7 +1617,7 @@ def _check_cells(
     """
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
     if not input_dims:  # one cell is the pooled result
-        return []
+        return [], 0
     stacked = da.stack(_cell=input_dims)
     order = ["_cell", "over_time", *(d for d in stacked.dims if d not in ("_cell", "over_time"))]
     values = np.asarray(stacked.transpose(*order).values, dtype=float)
@@ -1624,14 +1627,18 @@ def _check_cells(
     current_counts = np.isfinite(values[:, -1, :]).sum(axis=1)
     n_cells = int((current_counts > 0).sum())
     if n_cells < 2:  # noqa: PLR2004 - one cell is the pooled result
-        return []
+        return [], 0
     alpha = _CELL_ALPHA / n_cells
 
     out: list[RegressionResult] = []
+    not_judged = 0
     for i in np.nonzero(current_counts)[0]:
         current = _clean_1d(values[i, -1, :])
         hist_runs = values[i, :-1, :]
         historical = _clean_1d(hist_runs)
+        if not _cell_can_be_judged(checks, len(current), len(historical)):
+            not_judged += 1
+            continue
         if hist_runs.shape[0] and len(historical):
             with np.errstate(all="ignore"), warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
@@ -1673,7 +1680,18 @@ def _check_cells(
                 hist_x_flat=None,
             )
             out.append(result)
-    return out
+    return out, not_judged
+
+
+def _cell_can_be_judged(checks: dict, n_current: int, n_history: int) -> bool:
+    """Whether some check has an estimate of the cell's noise (see :func:`_cell_move_is_clear`)."""
+    for check_method in checks:
+        if check_method == "absolute":
+            if n_current >= MIN_SAMPLES:
+                return True
+        elif n_current and n_history and max(n_current, n_history) >= MIN_SAMPLES:
+            return True
+    return False
 
 
 def _history_points_since_birth(dataset: xr.Dataset, da: xr.DataArray) -> int:
@@ -1852,17 +1870,21 @@ def detect_regressions(
         # Each cell of the grid as well as the grid mean: a move in one cell barely
         # moves the mean. Only cells that regressed are listed, so a clean report
         # keeps its length.
-        report.results.extend(
-            _check_cells(
-                da,
-                checks,
-                var_name=var_name,
-                direction=direction,
-                is_override=is_override,
-                dual_band_percentage=regression_percentage,
-                time_coord=time_coord,
-                young=history_points < min_history,
-            )
+        cell_results, not_judged = _check_cells(
+            da,
+            checks,
+            var_name=var_name,
+            direction=direction,
+            is_override=is_override,
+            dual_band_percentage=regression_percentage,
+            time_coord=time_coord,
+            young=history_points < min_history,
         )
+        if not_judged:
+            # Too few samples to tell a move from noise: say so, never guess.
+            for r in report.results:
+                if r.variable == var_name and r.cell is None:
+                    r.details = f"{r.details}; {not_judged} cell(s) not judged: too few samples"
+        report.results.extend(cell_results)
 
     return report

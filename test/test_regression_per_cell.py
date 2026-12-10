@@ -125,10 +125,12 @@ def test_a_cell_move_inside_its_noise_is_not_reported():
     assert not report.has_regressions
 
 
-def test_one_sample_per_cell_uses_the_threshold_alone():
-    # Deterministic data with repeats=1: no noise estimate, so the check alone decides.
-    report = _detect(_grid(repeats=1, sigma=0.0, shift=0.30))
-    assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
+def test_one_sample_on_each_side_is_not_judged():
+    # repeats=1 and one history run: no estimate of the noise, so no cell is judged,
+    # and the grid-mean record says so instead of a guess from the threshold alone.
+    report = _detect(_grid(n_times=2, repeats=1, sigma=0.0, shift=0.30))
+    assert [r.cell for r in report.results] == [None]
+    assert "20 cell(s) not judged: too few samples" in report.results[0].details
 
 
 def test_one_sample_now_uses_the_spread_of_the_history():
@@ -223,7 +225,7 @@ def test_regression_fail_raises_for_one_cell():
     _state["run"] = 0
     run_cfg = bn.BenchRunCfg(
         over_time=True,
-        repeats=1,
+        repeats=2,
         regression_detection=True,
         regression_method="percentage",
         regression_fail=True,
@@ -264,7 +266,7 @@ def _ab(shift: float):
         input_vars=["x"],
         result_vars=["cost"],
         const_vars=[("shift", shift)],
-        run_cfg=bn.BenchRunCfg(repeats=1),
+        run_cfg=bn.BenchRunCfg(repeats=2),
     )
     bench.close()
     return res
