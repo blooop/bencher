@@ -21,6 +21,7 @@ from bencher.change_stats import MIN_SAMPLES, _mean_interval, _welch_interval
 from bencher.history import BIRTH_ATTR
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
+from bencher.verdict import cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -353,11 +354,6 @@ def method_cells(r: RegressionResult) -> MethodCells:
         threshold=f"±{t:g}%",
         summary_lead=f"{r.change_percent:+.2f}% change",
     )
-
-
-def cell_label(cell: dict) -> str:
-    """An input cell as text: ``object=mug, speed=1.0``."""
-    return ", ".join(f"{k}={v}" for k, v in cell.items())
 
 
 def _result_label(r: RegressionResult) -> str:
