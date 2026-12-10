@@ -16,13 +16,13 @@ bencher result holds, and analyse it with pandas, xarray or plain Python:
 
 ```python
 import bencher as bn
-res = bn.load_result("candidate.pkl")    # or the return value of bench.plot_sweep(...)
+res = bn.load_result("bencher-ab/candidate.pkl")  # or the return value of bench.plot_sweep(...)
 ds = res.to_xarray()                     # xr.Dataset: one dim per input, plus "repeat"
 ds["cost"].mean("repeat").to_dataframe()
 ```
 
 `bn.save_result(res, "run.pkl")` writes a result; `bencher ab` writes `base.pkl` and
-`candidate.pkl` for you.
+`candidate.pkl` into its `--out` directory (default `./bencher-ab/`) for you.
 
 When a custom analysis is asked for a second time, move it into a bencher benchmark.
 
@@ -48,8 +48,8 @@ For other shapes:
 Read text, not the HTML report. These work on the light install (`pip install holobench`):
 
 - `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
-  working tree, and writes `evidence.md` and `comparison.json`. The first line of
-  `evidence.md` is the verdict:
+  working tree, and writes `evidence.md` and `comparison.json` into `--out` (default
+  `./bencher-ab/`). The first line of `bencher-ab/evidence.md` is the verdict:
   ``**bencher A/B:** 1 improved, 0 regressed, 0 unchanged — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
