@@ -444,6 +444,8 @@ REPORT_PROBE = textwrap.dedent(
         "save=False, show='html'",
         # bn.run shows after the sampling context exits, outside BenchRunner.run.
         "show='html', sampling_context=__import__('contextlib').nullcontext()",
+        # The complete report for report_directory or publication is an HTML report too.
+        "save=False, show=False, report_directory='complete'",
     ],
 )
 def test_a_run_that_asks_for_the_report_warns_before_the_sweep(tmp_path, core_env, kwargs):

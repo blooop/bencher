@@ -80,10 +80,13 @@ class BenchableV2(Protocol):
 Benchable = BenchableV1 | BenchableV2
 
 
-def _warn_if_report_needs_full_install(*, save: bool, show: bool | str | ShowMode) -> None:
+def _warn_if_report_needs_full_install(
+    *, save: bool, show: bool | str | ShowMode, export: bool = False
+) -> None:
     """On a light install, say before the sweep that the report this run asks for needs [full].
 
-    Saving or showing the HTML report needs panel, so on a light install the run stops
+    Saving, showing or exporting the HTML report needs panel (``report_directory`` and
+    ``publication`` export the complete report), so on a light install the run stops
     with ``FullInstallRequiredError`` -- but only after the sweep, which can be the
     expensive part. A warning first lets the caller stop at once, or let the samples
     finish and read the text outputs.
@@ -93,7 +96,11 @@ def _warn_if_report_needs_full_install(*, save: bool, show: bool | str | ShowMod
     show_mode = ShowMode.NONE if show_disabled_by_env() else normalize_show(show)
     asked = [
         verb
-        for verb, wanted in (("save", save), ("show", show_mode is not ShowMode.NONE))
+        for verb, wanted in (
+            ("save", save),
+            ("show", show_mode is not ShowMode.NONE),
+            ("export", export),
+        )
         if wanted
     ]
     if not asked:
@@ -496,7 +503,7 @@ class BenchRunner:
             if report_directory is not None or publication is not None
             else None
         )
-        _warn_if_report_needs_full_install(save=save, show=show)
+        _warn_if_report_needs_full_install(save=save, show=show, export=complete_report is not None)
         for r in range(min_repeats, final_max_repeats + 1):
             for lvl in range(min_subsampling_divisions, final_max_subsampling_divisions + 1):
                 report_level = None
