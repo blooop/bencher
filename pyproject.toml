@@ -49,6 +49,8 @@ bencher = "bencher.render:main"
 [tool.pixi.workspace]
 channels = ["conda-forge", "https://prefix.dev/blooop"]
 platforms = [{ subdir = "linux-64", glibc = "2.31" }]
+# pixi older than 0.85.0 rejects the `subdir` key above.
+requires-pixi = ">=0.85.0"
 
 [tool.pixi.dependencies]
 python = ">=3.11"
