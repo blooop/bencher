@@ -59,7 +59,7 @@ def _check_columns(df: pd.DataFrame, input_names: list[str], result_names: list[
             raise ValueError(f"Result column '{col}' is not numeric ({df[col].dtype})")
 
 
-def points_result(
+def _points_result(
     samples: pd.DataFrame,
     input_names: Sequence[str],
     result_vars: Sequence[str | param.Parameter],
