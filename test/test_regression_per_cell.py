@@ -88,10 +88,10 @@ def test_single_cell_regression_is_reported():
 
 def test_the_cell_names_itself_in_the_summary_and_the_table():
     report = _detect(_grid(shift=0.30))
-    assert "  cost @ obj=mug, speed=2.0: +" in report.summary()
+    assert "  cost @ obj=mug, speed=2: +" in report.summary()
     assert report.summary().startswith("Regressions detected in 1 variable(s):")
     markdown = report.to_markdown()
-    assert "| cost @ obj=mug, speed=2.0 |" in markdown
+    assert "| cost @ obj=mug, speed=2 |" in markdown
     # The pooled result is not listed as "within threshold" while a cell regressed.
     assert "within threshold" not in markdown
 
@@ -360,3 +360,73 @@ def test_one_sample_before_uses_the_spread_of_the_current_samples():
     assert diff == pytest.approx(2.0)
     assert (low, high) == pytest.approx((2.0 - half, 2.0 + half))
     assert half == pytest.approx(4.303 * np.sqrt(4.0 / 3.0), rel=1e-3)
+
+
+def _offset_runs(offsets, *, repeats=5, sigma=0.005, seed=0):
+    """A grid where each run moves every cell by one common offset (warm-up, load)."""
+    ds = _grid(n_times=len(offsets), repeats=repeats, sigma=sigma, seed=seed)
+    factor = 1.0 + np.asarray(offsets)[:, None, None, None]
+    return ds.assign(cost=ds["cost"] * factor)
+
+
+def test_a_run_offset_inside_the_run_to_run_noise_is_not_a_regression():
+    # Earlier runs move the whole grid by up to 3%; the newest run by 6%. Repeat
+    # noise is 0.5%, so the repeat-only interval calls 20 cells regressed. The
+    # run-to-run noise of the history covers a 6% offset: no cell counts.
+    offsets = [0.0, 0.03, -0.03, 0.02, -0.02, 0.06]
+    report = _detect(_offset_runs(offsets), regression_percentage=5.0)
+    assert [r.cell for r in report.results if r.cell is not None and r.regressed] == []
+
+
+def test_a_real_move_past_the_run_to_run_noise_still_counts():
+    ds = _offset_runs([0.0, 0.01, -0.01, 0.005, -0.005, 0.0])
+    ds["cost"][-1, 0, 3, :] *= 1.5
+    report = _detect(ds)
+    cells = [r for r in report.results if r.cell is not None and r.regressed]
+    assert [r.cell for r in cells] == [{"obj": "mug", "speed": 2.0}]
+    assert "run-to-run noise" in cells[0].details
+    assert "repeat noise only" not in cells[0].details
+
+
+def test_fewer_than_three_history_runs_say_repeat_noise_only():
+    report = _detect(_grid(n_times=3, shift=0.30))
+    cells = [r for r in report.results if r.cell is not None]
+    assert len(cells) == 1
+    assert "repeat noise only" in cells[0].details
+
+
+def _unclear_grid():
+    # One history run, 20 repeats, 4% noise: a cell that moves +8% has an interval
+    # that excludes 0 and reaches past the 10% margin, but its mean does not clear it.
+    ds = _grid(n_times=2, repeats=20, sigma=0.0, seed=3)
+    rng = np.random.default_rng(7)
+    noise = 1.0 + 0.04 * rng.standard_normal(ds["cost"].shape)
+    ds = ds.assign(cost=ds["cost"] * noise)
+    cell = ds["cost"][:, 0, 3, :]
+    target = float(cell[0].mean()) * 1.08
+    ds["cost"][-1, 0, 3, :] = cell[1] - float(cell[1].mean()) + target
+    return ds
+
+
+def test_a_change_with_an_unclear_size_has_its_own_word():
+    report = _detect(_unclear_grid(), regression_percentage=10.0)
+    unclear = [r for r in report.results if r.cell is not None]
+    assert [r.cell for r in unclear] == [{"obj": "mug", "speed": 2.0}]
+    assert not unclear[0].regressed
+    assert unclear[0].size_unclear
+    assert not report.has_regressions
+    assert not report.has_blocking_regressions
+    assert unclear[0].to_dict()["verdict"] == "changed, size not clear"
+    summary = report.summary()
+    assert summary.startswith("No regressions detected.")
+    assert "1 cell changed, size not clear: cost @ obj=mug, speed=2" in summary
+    assert "changed, size not clear" in report.to_markdown()
+
+
+def test_one_formatter_writes_every_cell_label():
+    from bencher.evidence import _where
+    from bencher.verdict import _cell_label
+
+    cell = {"obj": np.str_("mug"), "speed": np.float64(2.0), "n": 3, "gain": 0.30000000000000004}
+    assert _cell_label(cell) == "obj=mug, speed=2, n=3, gain=0.3"
+    assert _where(cell) == _cell_label(cell)
