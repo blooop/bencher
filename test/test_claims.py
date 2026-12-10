@@ -203,10 +203,16 @@ def test_unpaired_metrics_do_not_change_the_metrics_list():
         "cells_total",
         "cells_regressed",
         "cells_improved",
+        "cells_size_unclear",
         "cells_not_judged",
     }
     assert cmp["metrics"][0]["verdict"] == "improved"
-    assert cmp["summary"] == {"improved": 1, "regressed": 0, "unchanged": 0}
+    assert cmp["summary"] == {
+        "improved": 1,
+        "regressed": 0,
+        "changed, size not clear": 0,
+        "unchanged": 0,
+    }
     # The added keys are additive: the contract version stays 1.
     assert cmp["schema_version"] == 1
 

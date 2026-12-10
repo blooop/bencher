@@ -710,6 +710,11 @@ def write_report(
     if tiles:
         text(_ci_line(tiles, units=True))
     text(f"**{summary}** — {_design(cells, n_primary)}.\n")
+    text(
+        "*This report runs its own tests (bootstrap intervals, Holm and Benjamini–Hochberg"
+        " corrections), so the word for a metric or a cell here can differ from"
+        " `comparison.json` and the first line of `evidence.md`.*\n"
+    )
     if tiles:
         text(f"*{_arms_key(tiles)} {_order_note(tiles[:1], order=order)}*\n")
     for kinds, stem in ((("positive",), "forest"), (("binary", "fraction"), "forest-rates")):
