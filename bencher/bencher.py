@@ -471,6 +471,13 @@ class Bench(BenchPlotServer):
         group_cb: Callable = combinations if relationship_cb is None else relationship_cb
         if input_vars is None:
             input_vars = self.worker_class_instance.get_inputs_only()
+        for iv in input_vars:
+            if isinstance(iv, PointsSweep):
+                raise ValueError(  # noqa: TRY004
+                    f"sweep_sequential() cannot sweep the points sweep '{iv.name}': its points "
+                    "are not one input to group with others. Pass the sweep variables of its "
+                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                )
         results = []
         for it in range(iterations):
             for input_group in group_cb(input_vars, group_size):
@@ -710,7 +717,11 @@ class Bench(BenchPlotServer):
             input_vars_in,
             const_vars_in,
             explicit_const=const_vars is not None,
-            worker_class_instance=self.worker_class_instance,
+            input_cfg=(
+                self.worker_class_instance
+                if self.worker_class_instance is not None
+                else self.worker_input_cfg
+            ),
         )
 
         if title is None:

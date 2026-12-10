@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from bencher.results.bench_result import BenchResult
 
 
+_RESERVED_NAMES = ("point", "repeat", "over_time")
+
+
 def _result_var(rv: str | param.Parameter) -> param.Parameter:
     if isinstance(rv, str):
         out = ResultFloat()
@@ -28,6 +31,11 @@ def _result_var(rv: str | param.Parameter) -> param.Parameter:
         raise ValueError(
             "A result variable made outside a class has no name: set rv.name to its column"
         )
+    if not isinstance(rv, ResultFloat):
+        raise TypeError(
+            f"Result var '{rv.name}' is a {type(rv).__name__}; a table column holds one "
+            "number per sample, so use ResultFloat or ResultBool"
+        )
     return rv
 
 
@@ -35,8 +43,12 @@ def _check_columns(df: pd.DataFrame, input_names: list[str], result_names: list[
     import pandas as pd
 
     for col in [*input_names, *result_names]:
+        if col in _RESERVED_NAMES:
+            raise ValueError(f"Column '{col}' has the name of a bencher dim; rename it")
         if col not in df.columns:
             raise ValueError(f"The table has no column '{col}'")
+    for col in set(input_names) & set(result_names):
+        raise ValueError(f"Column '{col}' is both an input and a result")
     if len(df) == 0:
         raise ValueError("The table has no rows")
     for col in input_names:
@@ -83,7 +95,8 @@ def points_result(
         title=title or bench_name,
         repeats=repeats,
     )
-    res, _, _, _ = ResultCollector().setup_dataset(cfg, datetime.now())
+    collector = ResultCollector()
+    res, _, _, _ = collector.setup_dataset(cfg, datetime.now())
     for rv in rvs:
         da = res.ds[rv.name]
         if da.dims != ("point", "repeat"):  # no over_time: nothing joins a history
@@ -91,5 +104,7 @@ def points_result(
         values = da.values
         for i, (_, g) in enumerate(groups):
             values[i, : len(g)] = g[rv.name].to_numpy(dtype=float)
+    for var in cfg.all_vars:
+        collector.add_metadata_to_dataset(res, var)
     res.post_setup()
     return res

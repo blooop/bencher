@@ -291,8 +291,10 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
     Mismatched non-over_time dimension layouts must never reach ``xr.concat``:
     an outer join across different dims broadcasts both, fabricating points at
     coordinate combinations that were never measured (with no NaNs to betray
-    it). The history key makes this unreachable in normal operation; this is
-    the defense in depth for hand-seeded or corrupted records.
+    it). For a grid the history key makes this unreachable in normal operation;
+    this is the defense in depth for hand-seeded or corrupted records. A points
+    dim is the exception: it may change size when the points list changes,
+    because each label is one point and the outer join leaves the other run empty.
     """
     if "over_time" in ds_old.dims and "over_time" in fresh.dims:
         try:
@@ -305,9 +307,107 @@ def incompatible_reason(ds_old: xr.Dataset, fresh: xr.Dataset) -> str | None:
             pass
     old_dims = {d: s for d, s in ds_old.sizes.items() if d != "over_time"}
     new_dims = {d: s for d, s in fresh.sizes.items() if d != "over_time"}
-    if old_dims != new_dims:
+    # A points dim may change size: each label is one point, so the outer join
+    # keeps the union of points and leaves a point a run did not measure empty.
+    points_dims = shared_points_dims(ds_old, fresh)
+    if set(old_dims) != set(new_dims) or any(
+        old_dims[d] != new_dims[d] for d in old_dims if d not in points_dims
+    ):
         return f"dimension layout changed: {old_dims} -> {new_dims}"
     return None
+
+
+def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
+    """Each dim of a points sweep, with the real-input coords that lie along it.
+
+    Two runs share a points dim only when the same input coords lie along it.
+    """
+    by_dim: dict[Hashable, set[Hashable]] = {}
+    for name, coord in _dim_coords(ds).items():
+        by_dim.setdefault(coord.dims[0], set()).add(name)
+    return {(dim, frozenset(names)) for dim, names in by_dim.items()}
+
+
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
+def collapse_over_time_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
+    """*ds_old* with each input coord of a points dim back to one value per point.
+
+    A plain concat (the code before points histories kept their coords) gave an
+    input coord an ``over_time`` dim, filled with NaN where a run did not have the
+    point. The label of a point fixes its value, so keep the first value of each.
+    """
+    for name, coord in _dim_coords(fresh).items():
+        dim = coord.dims[0]
+        if name not in ds_old.coords or set(ds_old[name].dims) != {"over_time", dim}:
+            continue
+        old = ds_old[name].transpose(dim, "over_time")
+        values = []
+        for row in old.values.tolist():
+            present = [v for v in row if not _is_nan(v)]
+            values.append(present[0] if present else np.nan)
+        # Infer the dtype from the values: a str coord filled with NaN is an object
+        # array, and the newest run's dtype may be too narrow for an older value.
+        ds_old = ds_old.drop_vars([name]).assign_coords(
+            {name: (dim, np.asarray(values), dict(old.attrs))}
+        )
+    return ds_old
+
+
+def shared_points_dims(a: xr.Dataset, b: xr.Dataset) -> set[Hashable]:
+    """Points dims that *a* and *b* share, with the same input coords along each."""
+    return {dim for dim, _ in _points_dims(a) & _points_dims(b)}
+
+
+def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
+    """*da* with only the points that have a value in every ``over_time`` run that has data.
+
+    A points list can change between runs, so a point that a run did not measure is
+    empty there. A mean over all points then moves when the list changes, with no
+    change in any point. Keep the points of every run so each run's mean covers the
+    same points. Grid dims are not changed.
+    """
+    if "over_time" not in da.dims:
+        return da
+    for dim, _ in _points_dims(ds):
+        if dim not in da.dims:
+            continue
+        other = [d for d in da.dims if d not in (dim, "over_time")]
+        has_value = da.notnull().any(dim=other) if other else da.notnull()
+        # A run with no value at all (before the column was born) does not count.
+        run_has_data = has_value.any(dim=[dim])
+        keep = (has_value | ~run_has_data).all(dim="over_time")
+        if not bool(keep.all()):
+            da = da.isel({dim: keep.values})
+    return da
+
+
+def points_only_one_side_holds(
+    base: xr.Dataset, cand: xr.Dataset, names: list[str]
+) -> dict[str, list]:
+    """The labels of each shared points dim that only one side has a value for.
+
+    A label counts as held when any of the variables *names* has a value there.
+    Returns ``{"baseline_only": [...], "candidate_only": [...]}``, empty lists when
+    both sides hold the same points.
+    """
+    out: dict[str, list] = {"baseline_only": [], "candidate_only": []}
+    for dim in sorted(shared_points_dims(base, cand), key=str):
+        held = []
+        for ds in (base, cand):
+            labels = set()
+            for name in names:
+                if name in ds and dim in ds[name].dims:
+                    da = ds[name]
+                    other = [d for d in da.dims if d != dim]
+                    has = da.notnull().any(dim=other) if other else da.notnull()
+                    labels |= set(da[dim].values[has.values].tolist())
+            held.append(labels)
+        out["baseline_only"] += sorted(held[0] - held[1], key=str)
+        out["candidate_only"] += sorted(held[1] - held[0], key=str)
+    return out
 
 
 def _mangled_name(name: str, meta: dict, taken: set[str]) -> str:
@@ -460,6 +560,22 @@ def _dim_coords(ds: xr.Dataset) -> dict[Hashable, xr.DataArray]:
     }
 
 
+def _common_dtype(parts: list[xr.DataArray]) -> np.dtype:
+    """A dtype that holds the values of every run.
+
+    An older run may hold a wider value (``1.5`` before ``2``, a longer str) than the
+    newest run's dtype. Values of different kinds (a str and a number, a bool and a
+    float) stay as they are.
+    """
+    kinds = {p.dtype.kind for p in parts}
+    if len(kinds) == 1 or kinds <= {"i", "u", "f"}:
+        try:
+            return np.result_type(*(p.dtype for p in parts))
+        except TypeError:
+            pass
+    return np.dtype(object)
+
+
 def _concat_keep_dim_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset:
     """Concat two runs along ``over_time`` and keep per-label coords one-dimensional.
 
@@ -488,7 +604,7 @@ def _concat_keep_dim_coords(ds_old: xr.Dataset, fresh: xr.Dataset) -> xr.Dataset
         labels = merged[dim].values.tolist()
         if not all(label in by_label for label in labels):
             continue
-        values = np.asarray([by_label[label] for label in labels], dtype=parts[-1].dtype)
+        values = np.asarray([by_label[label] for label in labels], dtype=_common_dtype(parts))
         merged = merged.assign_coords({name: (dim, values, dict(parts[-1].attrs))})
     return merged
 

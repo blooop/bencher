@@ -529,9 +529,12 @@ def _point_value(key: str, value: Any) -> Any:
 class SweepPoint(str):
     """One point of a :class:`PointsSweep`.
 
-    The string is the label of the point, built from its inputs
-    (``"a=0.1, b=2"``); it is the coordinate of the point on the ``point`` dim.
-    :attr:`inputs` holds the real inputs, which the worker receives as kwargs.
+    The string is the label of the point, built from its inputs sorted by name
+    (``"a=0.1, b=2"``); it is the coordinate of the point on the ``point`` dim. The
+    label, the equality of two points and the hash depend only on the inputs, not on
+    the key order of the dict: compare, history and regression detection pair points
+    by label. :attr:`inputs` holds the real inputs in the caller's key order, and the
+    worker receives them as kwargs.
     """
 
     __slots__ = ("_inputs",)
@@ -539,7 +542,8 @@ class SweepPoint(str):
     def __new__(cls, inputs: Mapping[str, Any]) -> Self:
         clean = {str(k): _point_value(str(k), v) for k, v in inputs.items()}
         label = ", ".join(
-            f"{k}={v}" if isinstance(v, (str, Enum)) else f"{k}={v!r}" for k, v in clean.items()
+            f"{k}={type(v).__name__}.{v.name}" if isinstance(v, Enum) else f"{k}={v!r}"
+            for k, v in sorted(clean.items())
         )
         obj = super().__new__(cls, label)
         obj._inputs = clean
@@ -557,7 +561,7 @@ class SweepPoint(str):
         return (SweepPoint, (self._inputs,))
 
     def __bencher_hash__(self) -> Any:
-        return _make_hashable(self._inputs)
+        return _make_hashable(dict(sorted(self._inputs.items())))
 
 
 class PointsSweep(SweepSelector):
@@ -568,7 +572,10 @@ class PointsSweep(SweepSelector):
     dimension (``point`` by default) whose coordinate is a label per point. The real
     inputs are extra coordinates along that dimension, so ``res.to_xarray()["a"]`` gives
     the value of ``a`` for each point. The worker receives the real inputs, and the
-    sample cache is keyed on them, so a points sweep and a grid sweep share cache entries.
+    sample cache is keyed on them, so two points sweeps share the points they have in
+    common. A grid shares entries with a points sweep only when the grid gives the worker
+    Python scalars (``bn.sweep("a", [0.1])``, an ``IntSweep``, ``StringSweep`` or
+    ``BoolSweep``). A ``FloatSweep`` grid from bounds gives numpy floats, which key apart.
 
     Rules: every point has the same keys; a duplicate point raises (use ``repeats``);
     values are scalars (numpy scalars are converted). A points sweep is never thinned
@@ -595,6 +602,11 @@ class PointsSweep(SweepSelector):
         for p in points:
             if not isinstance(p, Mapping) or len(p) == 0:
                 raise TypeError(f"Each point must be a non-empty dict of inputs, got {p!r}")
+            for k in p:
+                if not isinstance(k, str):
+                    raise TypeError(
+                        f"Point key {k!r} is a {type(k).__name__}; each key must be a str"
+                    )
         keys = [str(k) for k in points[0]]
         if name in keys:
             raise ValueError(f"A point key may not equal the sweep name '{name}'")
@@ -605,8 +617,8 @@ class PointsSweep(SweepSelector):
                     f"Every point needs the same keys: point 0 has {keys}, "
                     f"point {i} has {[str(k) for k in p]}"
                 )
-            # The first point fixes the key order, so the label of a point does not
-            # depend on the order its dict was written in.
+            # The first point fixes the key order of the real inputs (coordinates and
+            # table columns); the label sorts the keys, so it ignores this order.
             pts.append(SweepPoint({k: p[k] for k in keys}))
         seen: set[str] = set()
         for i, q in enumerate(pts):

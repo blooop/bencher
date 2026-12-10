@@ -35,6 +35,7 @@ from bencher.utils import (
     normalize_agg_fn,
 )
 from bencher.variables.inputs import (
+    PointsSweep,
     leading_subsampling_divisions,
     with_subsampling_divisions,
 )
@@ -52,7 +53,7 @@ from bencher.variables.results import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Hashable, Iterator, Sequence
 
     from bencher.bench_cfg import BenchCfg
     from bencher.variables.parametrised_sweep import ParametrizedSweep
@@ -109,11 +110,14 @@ class EmptyContainer(Generic[_PaneT]):
         return self.pane if len(self.pane) > 0 else None
 
 
-def convert_dataset_bool_dims_to_str(dataset: xr.Dataset) -> xr.Dataset:
+def convert_dataset_bool_dims_to_str(
+    dataset: xr.Dataset, keep: Collection[Hashable] = ()
+) -> xr.Dataset:
     """Convert boolean coordinates to strings so that holoviews loads the data properly.
 
     Args:
         dataset (xr.Dataset): dataset with boolean coordinates
+        keep: names of coordinates to leave as bools
 
     Returns:
         xr.Dataset: dataset with boolean coordinates converted to strings
@@ -121,7 +125,7 @@ def convert_dataset_bool_dims_to_str(dataset: xr.Dataset) -> xr.Dataset:
     bool_coords = {}
     for c in dataset.coords:
         coord = dataset.coords[c]
-        if coord.dtype == bool:
+        if coord.dtype == bool and c not in keep:
             # Carry the coordinate's own dims across. A bare list is read as a new
             # dimension named after the coordinate, which is a no-op for a bool that
             # *is* a dimension and wrong for one riding on another: a bool searched
@@ -251,7 +255,16 @@ class BenchResultBase:
     def post_setup(self) -> None:
         self.plt_cnt_cfg = PltCntCfg.generate_plt_cnt_cfg(self.bench_cfg, self.ds)
         self.bench_cfg = self.wrap_long_time_labels(self.bench_cfg)
-        self.ds = convert_dataset_bool_dims_to_str(self.ds)
+        # The real inputs of a points sweep stay real values: the point label is the
+        # category that plots use, and to_pandas() must give the inputs back as they
+        # were, so that an imported table gets the same labels.
+        point_keys = {
+            k
+            for iv in self.bench_cfg.input_vars
+            if isinstance(iv, PointsSweep)
+            for k in iv.point_keys()
+        }
+        self.ds = convert_dataset_bool_dims_to_str(self.ds, keep=point_keys)
         self._to_dataset_cache.clear()
 
     def result_samples(self) -> int:
@@ -653,6 +666,8 @@ class BenchResultBase:
             else:
                 logger.warning(f"values size: {da.coords[iv.name].values.size}")
                 output.append((iv, max(da.coords[iv.name].values[()])))
+            if isinstance(iv, PointsSweep):
+                output[-1] = (iv, next(p for p in iv.values() if p == output[-1][1]))
 
             logger.info(f"Maximum value of {iv.name}: {output[-1][1]}")
         if as_dict:

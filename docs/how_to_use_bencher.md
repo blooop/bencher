@@ -115,9 +115,14 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 
 - The sweep is one dimension, `point`. Its coordinate is a label per point
   (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
-- The worker receives the real inputs. The sample cache is keyed on them, so a points
-  sweep and a grid sweep share cache entries, and two lists share the points they have in
-  common. `bencher compare` pairs points by their inputs and lists the others as left out.
+  The label lists the inputs sorted by name, so it does not depend on the key order of
+  the dicts. The coordinates keep the key order of the first point.
+- The worker receives the real inputs. The sample cache is keyed on them, so two lists
+  share the points they have in common. A grid shares entries with a points sweep only
+  when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
+  `IntSweep`, `StringSweep` or `BoolSweep`. A `FloatSweep` grid from its bounds (or
+  `bn.sweep` with a numpy array) gives numpy floats, and those key apart, so the points
+  run again. `bencher compare` pairs points by their inputs and lists the others as left out.
 - Every point has the same keys. Each key must be an input of the worker class, and must
   not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
   use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
@@ -131,6 +136,9 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 - With `over_time=True`, a run with a changed points list joins the same history. A point
   that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
   one value per point. Keep the same list for each run to get a full history.
+- Regression detection uses only the points that every run measured, so a changed list is
+  not a regression by itself. `bencher compare` (`compare_results`) uses only the points
+  that both sides measured, and lists the others in `unpaired.points`.
 
 ## The Subsampling Divisions System
 
@@ -1110,10 +1118,14 @@ bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candi
 - Rows with equal inputs become repeats of one point, in row order. A point with fewer
   rows is padded with NaN; claims count only the real samples.
 - The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
-  imported tables pair by their inputs in `bencher compare`.
-- A result name given as a string becomes a `ResultFloat` with no direction.
-- A missing column, a table with no rows, an empty input value or a result column that is
-  not numeric raises `ValueError` with the column name.
+  imported tables pair by their inputs in `bencher compare`, and so does an imported table
+  with the real sweep that `to_pandas()` came from. The label of a point lists the inputs
+  sorted by name, so the order of `input_vars` does not change it.
+- A result name given as a string becomes a `ResultFloat` with no direction. A result
+  variable must be a `ResultFloat` or `ResultBool`; another type raises `TypeError`.
+- A missing column, a table with no rows, an empty input value, a result column that is
+  not numeric, a column named `point`, `repeat` or `over_time`, or a column that is both an
+  input and a result raises `ValueError` with the column name.
 - The result does not fill the sample cache and does not join a history.
 - The other way: `res.to_pandas()` gives one row per sample, with the inputs as columns.
 

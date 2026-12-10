@@ -1302,8 +1302,9 @@ def _summary(comparison: dict) -> str:
 
 
 def unpaired_warnings(comparison: dict) -> list[str]:
-    """One message per metric that only one side declares."""
+    """One message per metric, or per point, that only one side has."""
     unpaired = comparison.get("unpaired", {})
+    points = unpaired.get("points", {})
     return [
         *(
             f"`{name}` is only in the candidate, so it has no baseline to compare against"
@@ -1312,6 +1313,14 @@ def unpaired_warnings(comparison: dict) -> list[str]:
         *(
             f"`{name}` is only in the baseline, so the candidate does not measure it"
             for name in unpaired.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the baseline, so the verdict leaves it out"
+            for label in points.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the candidate, so the verdict leaves it out"
+            for label in points.get("candidate_only", [])
         ),
     ]
 

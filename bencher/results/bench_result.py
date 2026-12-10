@@ -172,14 +172,17 @@ class BenchResult(
         Args:
             df: one row per sample.
             input_vars: the names of the input columns.
-            result_vars: result columns: a name (becomes a ``ResultFloat``) or a result
-                variable whose ``name`` is the column name.
+            result_vars: result columns: a name (becomes a ``ResultFloat``) or a
+                ``ResultFloat`` or ``ResultBool`` whose ``name`` is the column name.
             bench_name: the benchmark name of the result.
             title: the title of the result; defaults to ``bench_name``.
 
         Raises:
-            ValueError: a missing column, no rows, an empty input value, or a result
-                column that is not numeric. The message names the column.
+            ValueError: a missing column, no rows, an empty input value, a result
+                column that is not numeric, a column named ``point``, ``repeat`` or
+                ``over_time``, or a column that is both an input and a result. The
+                message names the column.
+            TypeError: a result var that is not a ``ResultFloat`` or ``ResultBool``.
         """
         from bencher.results.points_result import points_result
 
