@@ -50,6 +50,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR
+
 if TYPE_CHECKING:
     import xarray as xr
 
@@ -412,14 +414,19 @@ def _cell_verdict(
 ) -> str:
     """A cell's verdict: the move clears the margin and its interval clears 0, on one side.
 
-    The same rule regression detection applies to a cell: the percent change of the
-    cell mean must pass the margin, and the whole interval must lie on that side of 0.
+    The same rule regression detection applies to a cell: the change of the cell mean
+    must pass the margin (*margin* percent of the baseline mean; a baseline mean of 0
+    gives a margin of 0, so the absolute change counts), and the whole interval must
+    lie on that side of 0. An interval that clears 0 while the mean does not pass the
+    margin, but the interval reaches past it, reads :data:`CHANGED_SIZE_NOT_CLEAR`.
     """
-    if baseline_mean == 0 or not abs(diff) * 100.0 > margin * abs(baseline_mean):
-        return "unchanged"
     rose = diff > 0
     if (rose and low <= 0.0) or (not rose and high >= 0.0):
         return "unchanged"
+    size = margin * abs(baseline_mean) / 100.0
+    if not abs(diff) > size:
+        far = high if rose else -low
+        return CHANGED_SIZE_NOT_CLEAR if far > size else "unchanged"
     if direction == "minimize":
         return REGRESSED if rose else IMPROVED
     if direction == "maximize":
@@ -435,10 +442,13 @@ def _cell_changes(
     Each record has ``inputs`` (the cell's input values), ``n_baseline`` and
     ``n_candidate`` (finite repeats), ``baseline_mean``, ``mean_diff`` (candidate -
     baseline), ``change_percent``, ``ci_low``/``ci_high`` (the change, at level
-    ``ci_level``) and ``verdict``: ``"regressed"``, ``"improved"`` (or
-    ``"increased"``/``"decreased"`` with no direction), ``"unchanged"``, or
-    ``"not judged"`` when there is no estimate of the noise (one sample on each
-    side, or none on the baseline side), so there is no CI.
+    ``ci_level``), ``noise`` (the noise behind the interval: ``"repeat noise only"``,
+    as one run on each side has no estimate of the noise between runs; ``None`` with no
+    CI) and ``verdict``: ``"regressed"``, ``"improved"`` (or
+    ``"increased"``/``"decreased"`` with no direction), ``"changed, size not clear"``
+    (the interval clears 0 and reaches past the margin, the mean does not pass it),
+    ``"unchanged"``, or ``"not judged"`` when there is no estimate of the noise (one
+    sample on each side, or none on the baseline side), so there is no CI.
 
     ``ci_level`` is ``1 - 0.05/m``, with ``m`` the cells that have a candidate
     sample, and the interval is a t interval with Hsu's degrees of freedom: the
@@ -497,16 +507,19 @@ def _cell_changes(
             "ci_low": None,
             "ci_high": None,
             "ci_level": 1.0 - alpha,
+            "noise": None,
             "verdict": _NOT_JUDGED,
         }
         if base_mean and mean_diff is not None:
             record["change_percent"] = 100.0 * mean_diff / abs(base_mean)
-        interval = _welch_interval(before, after, alpha) if len(before) else None
+        # Compare has one run on each side: the interval is the repeat noise only.
+        interval = _cell_change_interval([before], after, alpha) if len(before) else None
         if interval is not None:
-            diff, low, high = interval
+            diff, low, high, noise = interval
             record.update(
                 ci_low=low,
                 ci_high=high,
+                noise=noise,
                 verdict=_cell_verdict(diff, low, high, base_mean, direction, margin_percent),
             )
         out.append(record)
