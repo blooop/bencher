@@ -2300,11 +2300,19 @@ class Bench(BenchPlotServer):
         """Return an objective function compatible with ``study.optimize()``.
 
         When *samples* is a list, every evaluation appends one row to it: the job's
-        inputs and the values of *sample_names* that the worker returned.
+        inputs and the values of *sample_names* that the worker returned. With the
+        sample cache on, a job the study already ran reads that sample back, so it
+        gives no second row.
         """
+        recorded: set[str] = set()
 
         def run(trial: optuna.trial.Trial, job_args: dict, rep: int) -> dict:
             result_dict = self._run_optuna_job(trial, job_args, rep, constant_inputs, tag)
+            if self.sample_cache.cache is not None:
+                key = self._build_cache_key({**job_args, "repeat": rep}, tag)
+                if key in recorded:
+                    return result_dict
+                recorded.add(key)
             if samples is not None:
                 row = dict(job_args)
                 row.update({n: result_dict.get(n) for n in sample_names})

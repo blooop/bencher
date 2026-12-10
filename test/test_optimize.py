@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from enum import auto
 from typing import ClassVar
 
@@ -1193,6 +1194,26 @@ class TestOptimizeResultSamples:
         (metric,) = comparison["metrics"]
         assert metric["variable"] == "loss"
         assert metric["verdict"] is not None
+
+    def test_a_cached_sample_is_kept_once(self):
+        """A design tried twice with the sample cache on reads the first sample back."""
+        calls = []
+
+        class Noisy(bn.ParametrizedSweep):
+            x = bn.IntSweep(default=0, bounds=[0, 1])
+            loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+
+            def benchmark(self):
+                calls.append(self.x)
+                self.loss = float(self.x) + 0.01 * len(calls)
+
+        cfg = _run_cfg()
+        cfg.cache_samples = True
+        cfg.run_tag = uuid.uuid4().hex
+        bench = bn.Bench("opt_points_cached", Noisy(), run_cfg=cfg)
+        opt = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        ds = opt.result.to_xarray()
+        assert int(ds["loss"].notnull().sum()) == len(calls)
 
     def test_no_trial_gives_no_result(self):
         bench = bn.Bench("opt_points_empty", Sphere(), run_cfg=_no_cache_run_cfg())
