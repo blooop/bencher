@@ -326,6 +326,29 @@ def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
     return {(dim, frozenset(names)) for dim, names in by_dim.items()}
 
 
+def points_cells_of_every_run(da: xr.DataArray, ds: xr.Dataset) -> xr.DataArray:
+    """*da* with only the points that have a value in every ``over_time`` run that has data.
+
+    A points list can change between runs, so a point that a run did not measure is
+    empty there. A mean over all points then moves when the list changes, with no
+    change in any point. Keep the points of every run so each run's mean covers the
+    same points. Grid dims are not changed.
+    """
+    if "over_time" not in da.dims:
+        return da
+    for dim, _ in _points_dims(ds):
+        if dim not in da.dims:
+            continue
+        other = [d for d in da.dims if d not in (dim, "over_time")]
+        has_value = da.notnull().any(dim=other) if other else da.notnull()
+        # A run with no value at all (before the column was born) does not count.
+        run_has_data = has_value.any(dim=dim)
+        keep = (has_value | ~run_has_data).all(dim="over_time")
+        if not bool(keep.all()):
+            da = da.isel({dim: keep.values})
+    return da
+
+
 def _mangled_name(name: str, meta: dict, taken: set[str]) -> str:
     """Stable, collision-free storage name for a retired column."""
     base = f"{name}__retired_{str(meta.get('identity'))[:8]}"

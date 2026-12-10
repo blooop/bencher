@@ -832,6 +832,69 @@ def test_points_list_of_another_length_keeps_the_history(lists):
         assert np.isnan(cell[1]) == (a not in second_a)
 
 
+@pytest.mark.parametrize(
+    "lists",
+    [
+        pytest.param([_POINTS, _POINTS + [{"a": 0.9, "b": 0.9}]], id="added"),
+        pytest.param([_POINTS, _POINTS[1:]], id="removed"),
+        pytest.param([_POINTS, [*_POINTS[:2], {"a": 0.9, "b": 0.9}]], id="swapped"),
+        pytest.param([_POINTS, _POINTS[:2], _POINTS], id="removed-then-back"),
+    ],
+)
+def test_points_list_change_is_not_a_regression(lists):
+    """An empty cell is not a change: only the points of every run are compared."""
+    tag = f"points-regression-{uuid.uuid4().hex}"
+    for i, pts in enumerate(lists):
+        bench = _PointsWorker().to_bench(
+            BenchRunCfg(
+                over_time=True,
+                clear_history=(i == 0),
+                run_tag=tag,
+                auto_plot=False,
+                regression_detection=True,
+            )
+        )
+        res = bench.plot_sweep(
+            "points regression",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+        assert res.to_xarray().sizes["over_time"] == i + 1
+        assert not res.regression_report.has_regressions, res.regression_report.summary()
+
+
+class _ScaledPointsWorker(_PointsWorker):
+    scale = 1.0
+
+    def benchmark(self):
+        self.cost = (self.a * 10 + self.b) * _ScaledPointsWorker.scale
+
+
+def test_points_list_change_keeps_a_real_change_a_regression(monkeypatch):
+    """A shared point whose value changes is still a regression when the list changes."""
+    tag = f"points-real-regression-{uuid.uuid4().hex}"
+    for i, (pts, scale) in enumerate([(_POINTS, 1.0), (_POINTS[1:] + [{"a": 0.9, "b": 0.9}], 2.0)]):
+        monkeypatch.setattr(_ScaledPointsWorker, "scale", scale)
+        bench = _ScaledPointsWorker().to_bench(
+            BenchRunCfg(
+                over_time=True,
+                clear_history=(i == 0),
+                run_tag=tag,
+                auto_plot=False,
+                regression_detection=True,
+            )
+        )
+        res = bench.plot_sweep(
+            "points real regression",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    assert res.to_xarray().sizes["over_time"] == 2
+    assert res.regression_report.has_regressions
+
+
 class _MixedPointsWorker(bn.ParametrizedSweep):
     a = bn.FloatSweep(default=0.0, bounds=(0.0, 10.0))
     s = bn.StringSweep(["x", "a_long_value"])

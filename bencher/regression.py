@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from bencher.history import BIRTH_ATTR
+from bencher.history import BIRTH_ATTR, points_cells_of_every_run
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
@@ -1649,7 +1649,8 @@ def detect_regressions(
             continue
         is_override = var_name in overrides
 
-        da = dataset[var_name]
+        # A changed points list leaves empty cells; compare only the points of every run.
+        da = points_cells_of_every_run(dataset[var_name], dataset)
         direction = rv.direction if hasattr(rv, "direction") else OptDir.none
 
         # Points since the column's birth (history reconciliation stamps the
