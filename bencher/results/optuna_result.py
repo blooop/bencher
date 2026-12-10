@@ -23,11 +23,11 @@ from bencher.results.bench_result_base import BenchResultBase, ReduceType
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only used inside collect_optuna_plots(), so import it lazily there.
 from bencher.utils import hmap_canonical_input
-from bencher.variables.inputs import BoolSweep
+from bencher.variables.inputs import BoolSweep, PointsSweep
 from bencher.variables.time import TimeEvent, TimeSnapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from optuna.trial import FrozenTrial, Trial
     from param import Parameter
@@ -68,6 +68,44 @@ def _evaluate_over_non_optimized(
             )
         aggregated.append(float(np.nanmean(arr)))
     return tuple(aggregated)
+
+
+def _with_point_columns(df: pd.DataFrame, trial_vars: list[Parameter]) -> pd.DataFrame:
+    """Give *df* a column per point input, for the points sweeps in *trial_vars*.
+
+    The inputs are coordinates along the point dim, so they are already columns,
+    except when a one-point result was squeezed: then they are scalar coords, which
+    ``to_dataframe`` drops.
+    """
+    for var in trial_vars:
+        if not isinstance(var, PointsSweep):
+            continue
+        pts = var.values()
+        by_label = {str(p): p.inputs for p in pts}
+        for key in var.point_keys():
+            if key in df.columns:
+                continue
+            if var.name in df.columns:
+                df[key] = [by_label[str(label)][key] for label in df[var.name]]
+            elif len(pts) == 1:
+                df[key] = pts[0].inputs[key]
+    return df
+
+
+def _expand_points_sweeps(
+    trial_vars: list[Parameter], point_vars: Mapping[str, Parameter]
+) -> list[Parameter]:
+    """Replace each points sweep in *trial_vars* by the sweep vars of its inputs."""
+    out: list[Parameter] = []
+    for var in trial_vars:
+        if not isinstance(var, PointsSweep):
+            out.append(var)
+            continue
+        missing = [k for k in var.point_keys() if k not in point_vars]
+        if missing:
+            raise ValueError(f"the points of '{var.name}' set {missing}, which the study lacks")
+        out.extend(point_vars[k] for k in var.point_keys())
+    return out
 
 
 def _aggregate_non_optimized(
@@ -159,7 +197,11 @@ class OptunaResult(BenchResultBase):
         return study
 
     def bench_results_to_optuna_trials(
-        self, include_meta: bool = True, target_names: list[str] | None = None
+        self,
+        include_meta: bool = True,
+        target_names: list[str] | None = None,
+        *,
+        point_vars: Mapping[str, Parameter] | None = None,
     ) -> list:
         """Convert an xarray dataset to optuna trials so optuna can further optimise or plot.
 
@@ -173,12 +215,18 @@ class OptunaResult(BenchResultBase):
                 values are positional against the study's directions, so a sweep that
                 records more objectives than the study searches would seed values in
                 the wrong slots -- or, with a differing count, be rejected outright.
+            point_vars: The sweep variables of a study that this result seeds, by name.
+                When given (with *include_meta*), a points sweep becomes the real
+                inputs of its points, with the study's distributions, and a sample
+                outside them is skipped with a warning. A points sweep itself has no
+                distribution, so without *point_vars* it raises ``ValueError``.
 
         Returns:
             list[optuna.trial.FrozenTrial]: Optuna trials derived from benchmark results.
 
         Raises:
-            ValueError: if *target_names* names a result this sweep did not record.
+            ValueError: if *target_names* names a result this sweep did not record, or
+                a point input that is not in *point_vars*.
         """
         if target_names is None:
             target_names = self.bench_cfg.optuna_targets()
@@ -194,6 +242,9 @@ class OptunaResult(BenchResultBase):
             # Importance analysis: every raw data point becomes a trial with all vars
             df = self.to_dataset(reduce=ReduceType.NONE, deep=False).to_dataframe().reset_index()
             trial_vars = list(self.bench_cfg.all_vars)
+            if point_vars is not None:
+                df = _with_point_columns(df, trial_vars)
+                trial_vars = _expand_points_sweeps(trial_vars, point_vars)
         else:
             # Optimization mode: partition by optimize flag, aggregate non-optimized
             input_vars = self.bench_cfg.input_vars
@@ -209,12 +260,18 @@ class OptunaResult(BenchResultBase):
             trial_vars = opt_vars
 
         rows_before = len(df)
+        has_nan = df.isna().any(axis=1)
+        nan_columns = [str(c) for c in df.columns if df.loc[has_nan, c].isna().any()]
         df = df.dropna()
         rows_after = len(df)
-        if rows_after == 0 and rows_before > 0:
+        if rows_after < rows_before:
+            # A NaN in any column, a result the study does not search included,
+            # keeps the sample out. Say how many, so a short warm start is explained.
             logger.warning(
-                "All %d rows dropped due to NaN values — optuna study will have no trials",
+                "%d of %d samples give no Optuna trial: they hold NaN in %s",
+                rows_before - rows_after,
                 rows_before,
+                nan_columns,
             )
 
         distributions = {}
@@ -244,12 +301,25 @@ class OptunaResult(BenchResultBase):
 
             values.extend(row[1][r] for r in target_names)
 
-            trials.append(
-                optuna.trial.create_trial(
+            try:
+                trial = optuna.trial.create_trial(
                     params=params,
                     distributions=distributions,
                     values=values,
                 )
+            except ValueError:
+                if point_vars is None:
+                    raise
+                # A chosen point need not lie inside the study's search space.
+                continue
+            trials.append(trial)
+        if point_vars is not None and len(trials) < len(df):
+            logger.warning(
+                "Warm start skipped %d of %d samples of '%s': their inputs are outside "
+                "the study's search space",
+                len(df) - len(trials),
+                len(df),
+                self.bench_cfg.title,
             )
         return trials
 

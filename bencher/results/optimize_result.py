@@ -10,6 +10,7 @@ from bencher.variables.results import OptDir
 
 if TYPE_CHECKING:
     from bencher.bench_cfg import BenchCfg
+    from bencher.results.bench_result import BenchResult
     from bencher.utils import AggFn
 
 
@@ -52,6 +53,11 @@ class OptimizeResult:
         aggregation: How several evaluations of one design became the value the study
             ranked, or None when a trial's value is one sample — see
             :class:`Aggregation`.
+        result: Every sample the search ran, as a points result: one point per
+            input combination the search ran (a design the study tried, plus a value
+            of each ``aggregate`` dimension it looped), one repeat per evaluation. Save, compare and
+            report it like any other result. A design tried twice gets more repeats.
+            None when no sample ran. Warm-started trials are not in it.
     """
 
     study: optuna.Study
@@ -60,6 +66,7 @@ class OptimizeResult:
     target_names: list[str] = field(default_factory=list)
     bench_cfg: BenchCfg | None = None
     aggregation: Aggregation | None = None
+    result: BenchResult | None = None
 
     # ------------------------------------------------------------------
     # Single-objective helpers

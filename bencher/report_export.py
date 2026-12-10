@@ -31,11 +31,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import xarray as xr
 
-from bencher.change_stats import change_between, not_comparable
+from bencher.change_stats import (
+    _NOT_JUDGED,
+    IMPROVED,
+    REGRESSED,
+    _cell_changes,
+    change_between,
+    not_comparable,
+)
 from bencher.claims import evaluate_claim, outcome_to_dict
 from bencher.evidence_stats import t_ppf
+from bencher.history import _concat_keep_dim_coords, points_only_one_side_holds
 from bencher.regression import (
     _finite_or_none,
     detect_regressions,
@@ -47,6 +54,7 @@ from bencher.verdict import _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
+    import xarray as xr
 
     from bencher.bench_cfg import BenchRunCfg
     from bencher.regression import RegressionResult
@@ -342,6 +350,39 @@ def _snapshot_ds(bench_res: BenchResult) -> xr.Dataset:
     return ds
 
 
+def _margin(reg: RegressionResult, run_cfg: BenchRunCfg) -> float:
+    """The equivalence margin in percent: the metric's own percentage threshold, or the run's."""
+    margin = _finite_value(reg.threshold) if reg.method == "percentage" else None
+    return float(run_cfg.regression_percentage) if margin is None else margin
+
+
+def _cells(
+    reg: RegressionResult,
+    base_ds: xr.Dataset,
+    cand_ds: xr.Dataset,
+    run_cfg: BenchRunCfg,
+    regressed_cells: list[dict],
+) -> list[dict]:
+    """The metric's ``cells``: ``_cell_changes``, with the regressed cells from detection.
+
+    Regression detection decides which cells regressed (it runs the metric's own
+    method). A cell it did not flag never reads ``regressed`` here, so the cells
+    shown always agree with the metric's verdict.
+    """
+    if reg.variable not in base_ds or reg.variable not in cand_ds:
+        return []
+    cells = _cell_changes(
+        base_ds[reg.variable], cand_ds[reg.variable], reg.direction, _margin(reg, run_cfg)
+    )
+    for cell in cells:
+        # Detection keeps an input that one side swept at one value; the cell drops it.
+        if any(all(r.get(k) == v for k, v in cell["inputs"].items()) for r in regressed_cells):
+            cell["verdict"] = REGRESSED
+        elif cell["verdict"] == REGRESSED:
+            cell["verdict"] = "unchanged"
+    return cells
+
+
 def _change(
     reg: RegressionResult, base_ds: xr.Dataset, cand_ds: xr.Dataset, run_cfg: BenchRunCfg
 ) -> dict:
@@ -351,9 +392,7 @@ def _change(
     metric's own when its method is ``percentage`` (an override can set it),
     else ``run_cfg.regression_percentage``.
     """
-    margin = _finite_value(reg.threshold) if reg.method == "percentage" else None
-    if margin is None:
-        margin = float(run_cfg.regression_percentage)
+    margin = _margin(reg, run_cfg)
     if reg.variable not in base_ds or reg.variable not in cand_ds:
         return not_comparable("only one side measures it", margin)
     return change_between(base_ds[reg.variable], cand_ds[reg.variable], reg.direction, margin)
@@ -395,8 +434,23 @@ def compare_results(
         ``metrics`` that the baseline measures, the entry repeats that metric's
         ``claim``.
 
+        ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
+        or any cell of the grid did (regression detection checks each cell); else
+        ``improved`` when the mean or any cell improved; else ``unchanged``.
+        ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
+        each input cell with a candidate sample (a cell the baseline lacks is
+        ``not judged``; empty with fewer than 2 cells): ``inputs``,
+        ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
+        ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, and ``verdict``.
+        ``cells_total``, ``cells_regressed``, ``cells_improved`` and
+        ``cells_not_judged`` count them.
+
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
-        names of the scalar metrics that only one side declares.
+        names of the scalar metrics that only one side declares. When the sides
+        swept other points lists, the verdict uses only the points that both sides
+        measured, and ``unpaired`` also has ``"points"``:
+        ``{"baseline_only": [...], "candidate_only": [...]}``, the labels of the
+        points that were left out.
 
         ``change`` on each metric estimates the move from the data alone (see
         :mod:`bencher.change_stats`): ``mean_diff`` (candidate - baseline), its
@@ -440,8 +494,11 @@ def compare_results(
 
     base_ds = _snapshot_ds(baseline)
     cand_ds = _snapshot_ds(candidate)
-    combined = xr.concat([base_ds, cand_ds], dim="over_time", join="outer")
+    # Keep each point's input coords one-dimensional, so the detector sees the
+    # points dims and compares only the points that both sides measured.
+    combined = _concat_keep_dim_coords(base_ds, cand_ds)
     combined = combined.assign_coords(over_time=["baseline", "candidate"])
+    left_out = points_only_one_side_holds(base_ds, cand_ds, [rv.name for rv in shared])
 
     # detect_regressions only inspects bench_cfg.result_vars; reuse candidate's.
     report = detect_regressions(combined, candidate.bench_cfg, run_cfg)
@@ -466,8 +523,20 @@ def compare_results(
     claim_of = {c["variable"]: c for c in claims if c["baseline"] is not None}
     metrics = []
     counts = {"improved": 0, "regressed": 0, "unchanged": 0}
+    regressed_cells: dict[str, list[dict]] = {}
     for r in report.results:
+        if r.cell is not None and r.regressed:
+            regressed_cells.setdefault(r.variable, []).append(r.cell)
+    for r in report.results:
+        if r.cell is not None:  # one metric per variable; cells are details of it
+            continue
+        cells = _cells(r, base_ds, cand_ds, run_cfg, regressed_cells.get(r.variable, []))
+        cell_verdicts = [c["verdict"] for c in cells]
         verdict = _verdict(r.to_dict())
+        if verdict == "regressed" or r.variable in regressed_cells:
+            verdict = "regressed"
+        elif IMPROVED in cell_verdicts:
+            verdict = "improved"
         counts[verdict] += 1
         metric = {
             "variable": r.variable,
@@ -476,9 +545,14 @@ def compare_results(
             "change_percent": _finite_or_none(r.change_percent),
             "direction": r.direction,
             "method": r.method,
-            "regressed": bool(r.regressed),
+            "regressed": verdict == "regressed",
             "verdict": verdict,
             "change": _change(r, base_ds, cand_ds, run_cfg),
+            "cells": cells,
+            "cells_total": len(cells),
+            "cells_regressed": cell_verdicts.count(REGRESSED),
+            "cells_improved": cell_verdicts.count(IMPROVED),
+            "cells_not_judged": cell_verdicts.count(_NOT_JUDGED),
         }
         if (claim := claim_of.get(r.variable)) is not None:
             metric["claim"] = {
@@ -488,6 +562,9 @@ def compare_results(
             }
         metrics.append(metric)
 
+    unpaired: dict[str, Any] = {"candidate_only": candidate_only, "baseline_only": baseline_only}
+    if left_out["baseline_only"] or left_out["candidate_only"]:
+        unpaired["points"] = left_out
     return {
         "schema_version": SCHEMA_VERSION,
         "baseline": {
@@ -501,7 +578,7 @@ def compare_results(
         "metrics": metrics,
         "summary": counts,
         "claims": claims,
-        "unpaired": {"candidate_only": candidate_only, "baseline_only": baseline_only},
+        "unpaired": unpaired,
     }
 
 

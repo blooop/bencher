@@ -1188,7 +1188,12 @@ def change_line(metric: dict, units: str | None) -> str | None:
         f" ({_CI_METHODS.get(change['method'], change['method'])}, {counts}) → {verdict}"
     )
     threshold = metric["verdict"]
-    if not _verdicts_agree(threshold, verdict) and (threshold in _MOVED or verdict in _MOVED):
+    from_cells = metric.get("cells_regressed") or metric.get("cells_improved")
+    if (
+        not from_cells
+        and not _verdicts_agree(threshold, verdict)
+        and (threshold in _MOVED or verdict in _MOVED)
+    ):
         line += f"; the threshold verdict says {threshold}"
     return line
 
@@ -1229,6 +1234,8 @@ def caption(metric: dict, units: str | None, comparison: dict, samples: tuple[in
     lines = [" · ".join(parts)]
     if (change := change_line(metric, units)) is not None:
         lines.append(change)
+    if (worst := _worst_cell_line(metric)) is not None:
+        lines.append(worst)
     provenance = (
         f"<sub>baseline {_revision(comparison['baseline'])}, {samples[0]} samples · "
         f"candidate {_revision(comparison['candidate'])}, {samples[1]} samples</sub>"
@@ -1293,17 +1300,78 @@ PNG_URL_BASE_DEPRECATED = (
 
 
 def _summary(comparison: dict) -> str:
+    """The verdict line: metric counts, the regressed cells, and the margin."""
     counts = comparison["summary"]
+    metrics = comparison["metrics"]
+    regressed = f"{counts['regressed']} regressed"
+    # Each metric judges each cell, so with two metrics a cell gives two cell results.
+    unit = "cell results" if sum(bool(m.get("cells_total")) for m in metrics) > 1 else "cells"
+    if total := sum(m.get("cells_total", 0) for m in metrics):
+        cells = sum(m.get("cells_regressed", 0) for m in metrics)
+        regressed += f" ({cells} of {total} {unit})"
+    margins = sorted(
+        {
+            m["change"]["equivalence_percent"]
+            for m in metrics
+            if m.get("change", {}).get("equivalence_percent") is not None
+        }
+    )
+    margin = f", margin {'/'.join(f'±{_num(v)}%' for v in margins)}" if margins else ""
+    not_judged = sum(m.get("cells_not_judged", 0) for m in metrics)
+    not_judged_text = f", {not_judged} {unit} not judged" if not_judged else ""
     return (
-        f"**bencher A/B:** {counts['improved']} improved, {counts['regressed']} regressed, "
-        f"{counts['unchanged']} unchanged — baseline {_revision(comparison['baseline'])} → "
-        f"candidate {_revision(comparison['candidate'])}"
+        f"**bencher A/B:** {counts['improved']} improved, {regressed}, "
+        f"{counts['unchanged']} unchanged{margin}{not_judged_text} — baseline "
+        f"{_revision(comparison['baseline'])} → candidate {_revision(comparison['candidate'])}"
+    )
+
+
+def _worst_cell_line(metric: dict) -> str | None:
+    """The cell that moved most in the bad direction, with its CI, n and verdict.
+
+    The CI is the one behind the cell's verdict (see
+    ``bencher.change_stats._cell_changes``), in percent of the baseline mean.
+    """
+    judged = [c for c in metric.get("cells", []) if c["ci_low"] is not None]
+    if not judged:
+        if not_judged := metric.get("cells_not_judged", 0):
+            return f"cells: {not_judged} not judged (too few samples for a CI)"
+        return None
+    sign = {"minimize": 1.0, "maximize": -1.0}.get(metric["direction"])
+
+    def badness(c: dict) -> tuple[bool, bool, float]:
+        # A regressed cell outranks a bigger move the noise leaves unjudged; a cell
+        # with a zero baseline has no percent change, so it ranks only by its verdict.
+        pct = c["change_percent"]
+        move = 0.0 if pct is None else (pct * sign if sign is not None else abs(pct))
+        return c["verdict"] == REGRESSED, pct is not None, move
+
+    worst = max(judged, key=badness)
+    if worst["change_percent"] is None:
+        change = (
+            f"{worst['mean_diff']:+.4g} from a baseline of 0, "
+            f"{worst['ci_level'] * 100:.4g}% CI [{_num(worst['ci_low'])}, "
+            f"{_num(worst['ci_high'])}]"
+        )
+    else:
+        scale = 100.0 / abs(worst["baseline_mean"])
+        change = (
+            f"{worst['change_percent']:+.1f}%, "
+            f"{worst['ci_level'] * 100:.4g}% CI [{worst['ci_low'] * scale:+.1f}%, "
+            f"{worst['ci_high'] * scale:+.1f}%]"
+        )
+    return (
+        f"worst cell: {_where(worst['inputs'])} {change}, "
+        f"n={worst['n_baseline']}/{worst['n_candidate']}"
+        f" → {worst['verdict']} ({metric['cells_regressed']} of {metric['cells_total']}"
+        " cells regressed)"
     )
 
 
 def unpaired_warnings(comparison: dict) -> list[str]:
-    """One message per metric that only one side declares."""
+    """One message per metric, or per point, that only one side has."""
     unpaired = comparison.get("unpaired", {})
+    points = unpaired.get("points", {})
     return [
         *(
             f"`{name}` is only in the candidate, so it has no baseline to compare against"
@@ -1312,6 +1380,14 @@ def unpaired_warnings(comparison: dict) -> list[str]:
         *(
             f"`{name}` is only in the baseline, so the candidate does not measure it"
             for name in unpaired.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the baseline, so the verdict leaves it out"
+            for label in points.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the candidate, so the verdict leaves it out"
+            for label in points.get("candidate_only", [])
         ),
     ]
 

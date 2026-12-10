@@ -8,6 +8,7 @@ plus minimal sweep-driven structural checks not covered there.
 from __future__ import annotations
 
 import math
+import random
 from typing import ClassVar
 
 import optuna
@@ -213,3 +214,37 @@ class TestSweepStructure:
         assert optuna.trial.TrialState.FAIL in states
         assert math.isfinite(res.best_value)
         assert "best value" in res.summary()
+
+
+# ---------------------------------------------------------------------------
+# Every sample the search ran, as a normal bencher result
+# ---------------------------------------------------------------------------
+
+
+class NoisyLine(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[-5, 5], samples=5)
+    loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+
+    _rng: ClassVar[random.Random] = random.Random(0)  # noqa: S311
+
+    def benchmark(self):
+        self.loss = float(self.x**2 + self._rng.gauss(0, 0.1))
+
+
+def test_optimize_result_holds_a_points_result():
+    bench = bn.Bench("opt_res_points", NoisyLine(), run_cfg=_run_cfg())
+    opt = bench.optimize(
+        n_trials=8, repeats=3, sampler=optuna.samplers.TPESampler(seed=0), plot=False
+    )
+    res = opt.result
+    assert isinstance(res, bn.BenchResult)
+    ds = res.to_xarray()
+    assert ds.sizes["point"] == 8
+    assert ds.sizes["repeat"] == 3
+    # The real inputs of each trial are coordinates along the point dim.
+    trial_xs = sorted(t.params["x"] for t in opt.study.trials)
+    assert sorted(ds["x"].values.tolist()) == pytest.approx(trial_xs)
+    # The study ranked the mean over the repeats, so the best mean is its best value.
+    assert float(ds["loss"].mean("repeat").min()) == pytest.approx(opt.best_value)
+    assert len(res.to_pandas()) == 8 * 3
+    assert res in bench.results

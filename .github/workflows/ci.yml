@@ -26,6 +26,11 @@ jobs:
       - name: CI
         run: |
           pixi update; pixi run -e ${{ matrix.environment }} ci 
+      # `ci` runs `ruff format` and `ruff check --fix`, which rewrite files and exit 0.
+      # Fail here when they changed a tracked file, so unformatted or lint-failing code
+      # goes red. pixi.lock is left out because the step above runs `pixi update`.
+      - name: Check that ci changed no tracked file
+        run: git diff --exit-code -- . ':(exclude)pixi.lock'
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
         with:

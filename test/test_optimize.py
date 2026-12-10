@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+import uuid
 from enum import auto
 from typing import ClassVar
 
 import optuna
+import pandas as pd
 import pytest
 
 import bencher as bn
 from bencher.bencher import WARM_STARTED
+from bencher.report_export import compare_results
 from bencher.results.optimize_result import Aggregation
 from bencher.utils import AggFn
 
@@ -135,6 +139,14 @@ def _run_cfg():
     cfg = bn.BenchRunCfg()
     cfg.repeats = 1
     return cfg
+
+
+def _pane_texts(pane) -> list[str]:
+    """Every text object in *pane* and in the layouts nested in it."""
+    texts = [pane.object] if isinstance(getattr(pane, "object", None), str) else []
+    for child in getattr(pane, "objects", []):
+        texts += _pane_texts(child)
+    return texts
 
 
 def _seeded_sampler(seed: int = 0) -> optuna.samplers.TPESampler:
@@ -1104,3 +1116,162 @@ class TestWarmStartTargets:
         )
         with pytest.raises(ValueError, match="cannot build trials"):
             sweep.bench_results_to_optuna_trials(True, ["obj1", "obj2"])
+
+
+# ---------------------------------------------------------------------------
+# OptimizeResult.result: the samples of the search as a points result
+# ---------------------------------------------------------------------------
+
+
+class SmallIntDesign(bn.ParametrizedSweep):
+    """A design space so small that a study must try some designs twice."""
+
+    x = bn.IntSweep(default=0, bounds=[0, 1])
+
+    loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+
+    def benchmark(self):
+        self.loss = float(self.x)
+
+
+def _no_cache_run_cfg() -> bn.BenchRunCfg:
+    cfg = _run_cfg()
+    cfg.cache_samples = False
+    return cfg
+
+
+class TestOptimizeResultSamples:
+    def test_warm_start_from_a_previous_study_uses_its_off_grid_points(self):
+        bench = bn.Bench("opt_points_warm", Sphere(), run_cfg=_no_cache_run_cfg())
+        first = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        second = bench.optimize(n_trials=2, sampler=_seeded_sampler(1), plot=False)
+        # No sample cache: the only seeds are the samples in the first result.
+        assert second.n_warm_start_trials == 6
+        seeded = [t for t in second.study.trials if t.user_attrs.get(WARM_STARTED)]
+        seeded_xy = sorted((t.params["x"], t.params["y"]) for t in seeded)
+        first_xy = sorted((t.params["x"], t.params["y"]) for t in first.study.trials)
+        assert seeded_xy == pytest.approx(first_xy)
+
+    def test_warm_start_says_so_when_a_points_result_gives_no_trial(self, caplog):
+        bench = bn.Bench("opt_points_warm_none", Sphere(), run_cfg=_no_cache_run_cfg())
+        outside = bn.ResultFloat("ul", bn.OptDir.minimize)
+        outside.name = "loss"
+        df = pd.DataFrame({"x": [9.0, 8.0], "y": [9.0, 8.0], "loss": [162.0, 128.0]})
+        bench.results.append(bn.BenchResult.from_dataframe(df, ["x", "y"], [outside]))
+        with caplog.at_level(logging.WARNING, logger="bencher"):
+            opt = bench.optimize(input_vars=["x", "y"], n_trials=2, plot=False)
+        assert opt.n_warm_start_trials == 0
+        assert "outside" in caplog.text
+        assert "2 of 2" in caplog.text
+
+    def test_warm_start_says_how_many_samples_a_nan_kept_out(self, caplog):
+        """A NaN in a result the study does not search still drops that sample: say so."""
+        bench = bn.Bench("opt_points_warm_nan", Sphere(), run_cfg=_no_cache_run_cfg())
+        loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+        loss.name = "loss"
+        other = bn.ResultFloat("ul", bn.OptDir.none)
+        other.name = "other"
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0],
+                "y": [0.0, 0.0, 0.0],
+                "loss": [1.0, 4.0, 9.0],
+                "other": [1.0, float("nan"), 3.0],
+            }
+        )
+        bench.results.append(bn.BenchResult.from_dataframe(df, ["x", "y"], [loss, other]))
+        with caplog.at_level(logging.WARNING, logger="bencher"):
+            opt = bench.optimize(input_vars=["x", "y"], n_trials=1, plot=False)
+        assert opt.n_warm_start_trials == 2
+        nan_lines = [r.getMessage() for r in caplog.records if "NaN" in r.getMessage()]
+        assert len(nan_lines) == 1
+        assert "1 of 3" in nan_lines[0]
+        assert "other" in nan_lines[0]
+
+    def test_warm_start_from_a_one_point_result(self):
+        """One point squeezes the point dim away; its inputs must still reach the trial."""
+        bench = bn.Bench("opt_points_warm_one", Sphere(), run_cfg=_no_cache_run_cfg())
+        loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+        loss.name = "loss"
+        df = pd.DataFrame({"x": [1.5, 1.5], "y": [0.5, 0.5], "loss": [2.5, 2.5]})
+        bench.results.append(bn.BenchResult.from_dataframe(df, ["x", "y"], [loss]))
+        opt = bench.optimize(input_vars=["x", "y"], n_trials=1, plot=False)
+        assert opt.n_warm_start_trials == 2
+        seeded = [t for t in opt.study.trials if t.user_attrs.get(WARM_STARTED)]
+        assert {(t.params["x"], t.params["y"]) for t in seeded} == {(1.5, 0.5)}
+
+    def test_aggregated_dims_are_point_coords(self):
+        bench = bn.Bench("opt_points_agg", SphereWithSeed(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=3, aggregate=["seed"], sampler=_seeded_sampler(), plot=False)
+        ds = opt.result.to_xarray()
+        # Each trial ran its design once per seed: 3 trials x 3 seeds.
+        assert ds.sizes["point"] == 9
+        assert sorted(set(ds["seed"].values.tolist())) == [0, 1, 2]
+        assert opt.aggregation.dims == ("seed",)
+
+    def test_a_design_tried_twice_gets_more_repeats(self):
+        bench = bn.Bench("opt_points_dup", SmallIntDesign(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        ds = opt.result.to_xarray()
+        assert ds.sizes["point"] <= 2
+        assert ds.sizes["repeat"] >= 3
+        assert int(ds["loss"].notnull().sum()) == 6
+
+    def test_save_and_compare_two_studies(self, tmp_path):
+        bench = bn.Bench("opt_points_cmp", SmallIntDesign(), run_cfg=_no_cache_run_cfg())
+        first = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        second = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        loaded = bn.load_result(bn.save_result(first.result, tmp_path / "first.pkl"))
+        comparison = compare_results(loaded, second.result)
+        (metric,) = comparison["metrics"]
+        assert metric["variable"] == "loss"
+        assert metric["verdict"] is not None
+
+    def test_a_cached_sample_is_kept_once(self):
+        """A design tried twice with the sample cache on reads the first sample back."""
+        calls = []
+
+        class Noisy(bn.ParametrizedSweep):
+            x = bn.IntSweep(default=0, bounds=[0, 1])
+            loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+
+            def benchmark(self):
+                calls.append(self.x)
+                self.loss = float(self.x) + 0.01 * len(calls)
+
+        cfg = _run_cfg()
+        cfg.cache_samples = True
+        cfg.run_tag = uuid.uuid4().hex
+        bench = bn.Bench("opt_points_cached", Noisy(), run_cfg=cfg)
+        opt = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        ds = opt.result.to_xarray()
+        assert int(ds["loss"].notnull().sum()) == len(calls)
+
+    def test_a_bool_result_is_kept_as_0_or_1(self):
+        class WithBool(bn.ParametrizedSweep):
+            x = bn.FloatSweep(default=0, bounds=[0, 2])
+            loss = bn.ResultFloat("ul", bn.OptDir.minimize)
+            small = bn.ResultBool(direction=bn.OptDir.none)
+
+            def benchmark(self):
+                self.loss = self.x
+                self.small = self.x < 1
+
+        bench = bn.Bench("opt_points_bool", WithBool(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=4, sampler=_seeded_sampler(), plot=False)
+        assert opt.result is not None
+        ds = opt.result.to_xarray()
+        assert (ds["small"] == (ds["x"] < 1)).all()
+
+    def test_no_trial_gives_no_result(self):
+        bench = bn.Bench("opt_points_empty", Sphere(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=0, plot=False)
+        assert opt.result is None
+
+    def test_plot_true_draws_the_result(self):
+        bench = bn.Bench("opt_points_plot", Sphere(), run_cfg=_no_cache_run_cfg())
+        opt = bench.optimize(n_trials=3, sampler=_seeded_sampler(), plot=True)
+        assert opt.result in bench.results
+        tab = bench.report._tab_for_result(opt.result)
+        assert tab is not None
+        assert not any("Optuna study creation failed" in t for t in _pane_texts(bench.report.pane))

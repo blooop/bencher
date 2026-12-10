@@ -199,6 +199,11 @@ def test_unpaired_metrics_do_not_change_the_metrics_list():
         "verdict",
         "claim",
         "change",
+        "cells",
+        "cells_total",
+        "cells_regressed",
+        "cells_improved",
+        "cells_not_judged",
     }
     assert cmp["metrics"][0]["verdict"] == "improved"
     assert cmp["summary"] == {"improved": 1, "regressed": 0, "unchanged": 0}

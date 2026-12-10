@@ -24,6 +24,11 @@ ds["cost"].mean("repeat").to_dataframe()
 `bn.save_result(res, "run.pkl")` writes a result; `bencher ab` writes `base.pkl` and
 `candidate.pkl` into its `--out` directory (default `./bencher-ab/`) for you.
 
+Data that you measured outside bencher: `bn.BenchResult.from_dataframe(df,
+input_vars=[...], result_vars=[...])` makes a result that `bencher compare`, claims and
+the report accept. Do not write a CSV from inside the benchmark function:
+`res.to_pandas()` gives one row per sample.
+
 When a custom analysis is asked for a second time, move it into a bencher benchmark.
 
 ## Match the shape of the question
@@ -34,7 +39,31 @@ For other shapes:
 - Search for the best inputs (adaptive search): `bench.optimize(n_trials=50, repeats=3)`
   runs an Optuna study with no grid and returns an `OptimizeResult` (`best_params`,
   `best_value`). It needs `pip install "holobench[full]"` and a result variable with
-  `direction=bn.OptDir.minimize` or `maximize`.
+  `direction=bn.OptDir.minimize` or `maximize`. `opt.result` is a normal bencher result
+  that you can save, compare and report; `opt.result.to_pandas()` and
+  `opt.result.to_xarray()` give every sample the search ran. Re-measure the best few
+  candidates with `bn.PointsSweep` before you report a best value: the best of many noisy
+  trials is optimistic.
+- You chose the points yourself (a refine step, a re-measure of candidates, points from
+  another optimiser): `bn.PointsSweep` runs a list of points instead of a grid.
+
+  ```python
+  candidates = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
+  res = bench.plot_sweep(
+      "confirm candidates",
+      input_vars=[bn.PointsSweep(candidates)],
+      result_vars=["time"],
+      run_cfg=bn.BenchRunCfg(repeats=35, cache_samples=True),
+  )
+  ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
+  ```
+
+  Choose the points with your own tools, then run them through a points sweep to keep
+  repeats, cache and history. Plots show one bar per point; for a custom plot read
+  `res.to_xarray()`. With `over_time=True`, keep the same points list for each run. A
+  point that a run does not measure is empty in that run. Regression detection uses
+  only the points that every run measured, and `bencher compare` only the points that
+  both sides measured; it lists the others in `unpaired.points`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
   `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
@@ -50,9 +79,19 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
   working tree, and writes `evidence.md` and `comparison.json` into `--out` (default
   `./bencher-ab/`). The first line of `bencher-ab/evidence.md` is the verdict:
-  ``**bencher A/B:** 1 improved, 0 regressed, 0 unchanged — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
+  ``**bencher A/B:** 0 improved, 1 regressed (1 of 20 cells), 0 unchanged, margin ±10% — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
+- The verdict is per cell of the input grid: one regressed cell makes the metric
+  regressed. With two or more metrics the first line counts `cell results`, one for
+  each metric in each cell. Each metric has a line for its worst cell, with the change, its interval
+  (corrected for the number of cells) and the samples on each side:
+  `worst cell: obj=mug, speed=2 +15.2%, 99.75% CI [+12.9%, +17.4%], n=20/20 → regressed (1 of 20 cells regressed)`
+- The margin is `regression_percentage` (default 10%). A cell whose mean moves by less
+  than the margin counts as unchanged. The interval treats the samples of each run as
+  independent, so it cannot tell a real change from an offset between the two runs
+  (warm-up, machine load): only the margin absorbs that offset. Set the margin to the
+  smallest change that matters to you, and keep it well above the run-to-run offset.
 - A claim on a result variable states what must be true, judged on the worst sample:
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
@@ -71,8 +110,15 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   If the change you look for is smaller, add repeats. The line does not count an offset
   between two runs (warm-up, machine load). `result_to_dict` gives the same numbers
   under `precision`.
-- Make each independent parameter its own sweep variable; bencher builds the grid.
+- Make each independent parameter its own sweep variable, unless you run a list of chosen
+  points; bencher builds the grid.
 - For history and regression checks, keep each run on the same history:
   `bn.run(example_fn, repeats=5, over_time=True, run_cfg=bn.BenchRunCfg(regression_detection=True))`.
+- Regression detection checks the mean over the grid and each cell of the grid. A cell
+  counts only when its move also clears the noise at a 5% false-alarm rate for the whole
+  grid, so give each cell 3 or more repeats. A cell with one sample on each side is not
+  judged; the grid-mean result's `details` gives the count. The summary names a regressed cell:
+  `cost @ obj=mug, speed=2.0: +14.72% change (baseline=12.01, current=13.78, method=percentage, threshold=±10%)`.
+  With `regression_fail=True`, one regressed cell fails the run.
 
 `bencher guide` prints this file.

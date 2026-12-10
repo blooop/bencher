@@ -95,6 +95,51 @@ Use `IntSweep(bounds=(0, N))` when 0 means "feature absent" and 1+ controls magn
 [Sampling Strategies gallery](reference/meta/sampling/index) for examples of how different
 sweep types produce different sample distributions.
 
+### Points you choose: `bn.PointsSweep`
+
+A grid is the wrong shape when you already know which points to run: a refine step around
+the best cell, a re-measure of a few candidates, or points that another optimiser picked.
+`bn.PointsSweep` takes a list of dicts, one per point, and goes in `input_vars` beside the
+other sweep types:
+
+```python
+candidates = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
+res = bench.plot_sweep(
+    "confirm candidates",
+    input_vars=[bn.PointsSweep(candidates)],
+    result_vars=["time"],
+    run_cfg=bn.BenchRunCfg(repeats=35, cache_samples=True),
+)
+ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
+```
+
+- The sweep is one dimension, `point`. Its coordinate is a label per point
+  (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
+  The label lists the inputs sorted by name, so it does not depend on the key order of
+  the dicts. The coordinates keep the key order of the first point.
+- The worker receives the real inputs. The sample cache is keyed on them, so two lists
+  share the points they have in common. A grid shares entries with a points sweep only
+  when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
+  `IntSweep`, `StringSweep` or `BoolSweep`. A `FloatSweep` grid from its bounds (or
+  `bn.sweep` with a numpy array) gives numpy floats, and those key apart, so the points
+  run again. `bencher compare` pairs points by their inputs and lists the others as left out.
+- Every point has the same keys. Each key must be an input of the worker class, and must
+  not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
+  use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
+- A point is identified by its exact values: `0.1 + 0.2` and `0.3` are two points.
+- `samples_per_var` and `subsampling_divisions` never drop a point, and `bench.optimize`
+  does not accept a points sweep as a search variable.
+- A points sweep may sit beside grid dims: `input_vars=[bn.PointsSweep(pts), "mode"]`
+  runs `points x mode x repeat`.
+- Plots are categorical: one bar per point. For a line or a surface over the real inputs,
+  read `res.to_xarray()` and plot it yourself.
+- With `over_time=True`, a run with a changed points list joins the same history. A point
+  that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
+  one value per point. Keep the same list for each run to get a full history.
+- Regression detection uses only the points that every run measured, so a changed list is
+  not a regression by itself. `bencher compare` (`compare_results`) uses only the points
+  that both sides measured, and lists the others in `unpaired.points`.
+
 ## The Subsampling Divisions System
 
 Instead of specifying `samples` on each sweep variable, you can use the `subsampling_divisions`
@@ -1056,6 +1101,33 @@ list has one entry per claim the candidate declares, in declaration order:
 for a metric that the change adds; otherwise it is the baseline's outcome, and the entry
 repeats the `claim` on that metric's `metrics` entry. The claim is not part
 of the variable's cache identity: changing it keeps cached samples and over-time history.
+
+### Samples measured outside bencher: `BenchResult.from_dataframe`
+
+A table with one row per sample becomes a result that `bencher compare`, claims,
+`result_to_json` and the report accept:
+
+```python
+df = pd.read_csv("trials.csv")            # columns: inflation, speed, time
+time = bn.ResultFloat(units="s", direction=bn.OptDir.minimize, claim="< 5")
+time.name = "time"                        # a result var made outside a class needs a name
+res = bn.BenchResult.from_dataframe(df, input_vars=["inflation", "speed"], result_vars=[time])
+bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candidate.pkl
+```
+
+- Rows with equal inputs become repeats of one point, in row order. A point with fewer
+  rows is padded with NaN; claims count only the real samples.
+- The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
+  imported tables pair by their inputs in `bencher compare`, and so does an imported table
+  with the real sweep that `to_pandas()` came from. The label of a point lists the inputs
+  sorted by name, so the order of `input_vars` does not change it.
+- A result name given as a string becomes a `ResultFloat` with no direction. A result
+  variable must be a `ResultFloat` or `ResultBool`; another type raises `TypeError`.
+- A missing column, a table with no rows, an empty input value, a result column that is
+  not numeric, a column named `point`, `repeat` or `over_time`, or a column that is both an
+  input and a result raises `ValueError` with the column name.
+- The result does not fill the sample cache and does not join a history.
+- The other way: `res.to_pandas()` gives one row per sample, with the inputs as columns.
 
 ### Deciding whether a test is flaky
 

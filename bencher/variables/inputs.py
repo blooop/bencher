@@ -4,6 +4,7 @@ import logging
 import warnings
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, overload
 
@@ -15,7 +16,6 @@ from bencher.variables.sweep_base import SUBSAMPLING_DIVISIONS_SAMPLES, SweepBas
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from enum import Enum
 
 logger = logging.getLogger(__name__)
 
@@ -505,6 +505,161 @@ class YamlSweep(SweepSelector):
             if selection_value == value:
                 return key
         return None
+
+
+_POINT_SCALAR_TYPES = (bool, int, float, str, Enum)
+
+
+def _point_value(key: str, value: Any) -> Any:
+    """Return *value* as a plain Python scalar, or raise for a value that is not one.
+
+    A numpy scalar becomes its Python twin, so ``np.float64(0.1)`` and ``0.1`` give
+    one label and one cache key.
+    """
+    if isinstance(value, np.generic):
+        value = value.item()
+    if not isinstance(value, _POINT_SCALAR_TYPES):
+        raise TypeError(
+            f"Point value for '{key}' must be a scalar (int, float, bool, str or enum), "
+            f"got {type(value).__name__}: {value!r}"
+        )
+    return value
+
+
+class SweepPoint(str):
+    """One point of a :class:`PointsSweep`.
+
+    The string is the label of the point, built from its inputs sorted by name
+    (``"a=0.1, b=2"``); it is the coordinate of the point on the ``point`` dim. The
+    label, the equality of two points and the hash depend only on the inputs, not on
+    the key order of the dict: compare, history and regression detection pair points
+    by label. :attr:`inputs` holds the real inputs in the caller's key order, and the
+    worker receives them as kwargs.
+    """
+
+    __slots__ = ("_inputs",)
+
+    def __new__(cls, inputs: Mapping[str, Any]) -> Self:
+        clean = {str(k): _point_value(str(k), v) for k, v in inputs.items()}
+        label = ", ".join(
+            f"{k}={type(v).__name__}.{v.name}" if isinstance(v, Enum) else f"{k}={v!r}"
+            for k, v in sorted(clean.items())
+        )
+        obj = super().__new__(cls, label)
+        obj._inputs = clean
+        return obj
+
+    @property
+    def inputs(self) -> dict[str, Any]:
+        """The real inputs of this point, as a new dict."""
+        return dict(self._inputs)
+
+    def __repr__(self) -> str:
+        return f"SweepPoint({self._inputs!r})"
+
+    def __reduce__(self) -> tuple[type[SweepPoint], tuple[dict[str, Any]]]:
+        return (SweepPoint, (self._inputs,))
+
+    def __bencher_hash__(self) -> Any:
+        return _make_hashable(dict(sorted(self._inputs.items())))
+
+
+class PointsSweep(SweepSelector):
+    """Sweep over points that the caller chooses, instead of a grid.
+
+    Each point is a dict of real inputs, for example
+    ``bn.PointsSweep([{"a": 0.1, "b": 2}, {"a": 0.4, "b": 3}])``. The sweep is one
+    dimension (``point`` by default) whose coordinate is a label per point. The real
+    inputs are extra coordinates along that dimension, so ``res.to_xarray()["a"]`` gives
+    the value of ``a`` for each point. The worker receives the real inputs, and the
+    sample cache is keyed on them, so two points sweeps share the points they have in
+    common. A grid shares entries with a points sweep only when the grid gives the worker
+    Python scalars (``bn.sweep("a", [0.1])``, an ``IntSweep``, ``StringSweep`` or
+    ``BoolSweep``). A ``FloatSweep`` grid from bounds gives numpy floats, which key apart.
+
+    Rules: every point has the same keys; a duplicate point raises (use ``repeats``);
+    values are scalars (numpy scalars are converted). A points sweep is never thinned
+    by ``samples_per_var`` or ``subsampling_divisions`` and is not an ``optimize``
+    search variable.
+    """
+
+    __slots__ = [*shared_slots, "point_units"]
+    # Units label the coordinates; they do not change which points run.
+    _sweep_hash_exclude = ("point_units",)
+
+    def __init__(
+        self,
+        points: Sequence[Mapping[str, Any]],
+        *,
+        name: str = "point",
+        units: str = "ul",
+        **params: Any,
+    ) -> None:
+        if isinstance(points, Mapping) or not isinstance(points, Sequence):
+            raise TypeError("PointsSweep needs a list of dicts, one dict per point")
+        if len(points) == 0:
+            raise ValueError("PointsSweep needs at least one point")
+        for p in points:
+            if not isinstance(p, Mapping) or len(p) == 0:
+                raise TypeError(f"Each point must be a non-empty dict of inputs, got {p!r}")
+            for k in p:
+                if not isinstance(k, str):
+                    raise TypeError(
+                        f"Point key {k!r} is a {type(k).__name__}; each key must be a str"
+                    )
+        keys = [str(k) for k in points[0]]
+        if name in keys:
+            raise ValueError(f"A point key may not equal the sweep name '{name}'")
+        pts = []
+        for i, p in enumerate(points):
+            if sorted(str(k) for k in p) != sorted(keys):
+                raise ValueError(
+                    f"Every point needs the same keys: point 0 has {keys}, "
+                    f"point {i} has {[str(k) for k in p]}"
+                )
+            # The first point fixes the key order of the real inputs (coordinates and
+            # table columns); the label sorts the keys, so it ignores this order.
+            pts.append(SweepPoint({k: p[k] for k in keys}))
+        seen: set[str] = set()
+        for i, q in enumerate(pts):
+            if q in seen:
+                raise ValueError(
+                    f"Point {i} ({q}) is a duplicate; use repeats to measure a point more than once"
+                )
+            seen.add(q)
+        SweepSelector.__init__(
+            self,
+            objects=pts,
+            instantiate=False,
+            units=units,
+            optimize=False,
+            default=pts[0],
+            **params,
+        )
+        self.name = name
+        # Units of each real input, filled from the worker class by plot_sweep.
+        self.point_units: dict[str, str] = {}
+
+    def point_keys(self) -> list[str]:
+        """Names of the real inputs that each point sets."""
+        return list(self.objects[0].inputs)
+
+    def point_coords(self) -> dict[str, list[Any]]:
+        """Value of each real input for each point, in point order."""
+        pts = self.values()
+        return {k: [q.inputs[k] for q in pts] for k in self.point_keys()}
+
+    def with_samples(self, samples: int) -> PointsSweep:  # noqa: ARG002
+        """Return an unchanged copy: the caller chose every point, so none is dropped."""
+        return deepcopy(self)
+
+    def with_subsampling_divisions(
+        self,
+        subsampling_divisions: int = 1,  # noqa: ARG002
+        max_subsampling_divisions: int = 12,  # noqa: ARG002
+    ) -> PointsSweep:
+        """Return an unchanged copy: the caller chose every point, so none is dropped."""
+        return deepcopy(self)
 
 
 class IntSweep(Integer, SweepBase):

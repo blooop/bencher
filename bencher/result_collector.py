@@ -27,7 +27,9 @@ from bencher.history import (
     HistoryEvent,
     HistoryEventKind,
     OnHistoryReset,
+    _concat_keep_dim_coords,
     apply_policy,
+    collapse_over_time_coords,
     column_meta,
     current_time_value,
     data_var_columns,
@@ -49,7 +51,7 @@ from bencher.job import (
     normalize_catch,
 )
 from bencher.results.bench_result import BenchResult
-from bencher.variables.inputs import IntSweep
+from bencher.variables.inputs import IntSweep, PointsSweep
 from bencher.variables.results import (
     _MEDIA_RESULT_TYPES,
     DATA_VAR_RESULT_TYPES,
@@ -209,6 +211,17 @@ def _materialize_dataset_value(result_value: Any) -> str:
     return materialize_blob(payload, cache_dir)
 
 
+def assign_point_coords(ds: xr.Dataset, input_vars: list) -> xr.Dataset:
+    """Add the real inputs of each :class:`PointsSweep` as coordinates along its dim."""
+    for iv in input_vars:
+        if not isinstance(iv, PointsSweep):
+            continue
+        for key, values in iv.point_coords().items():
+            attrs = {"units": iv.point_units[key]} if key in iv.point_units else {}
+            ds = ds.assign_coords({key: (iv.name, values, attrs)})
+    return ds
+
+
 class ResultCollector:
     """Manages benchmark result collection, storage, and caching.
 
@@ -312,6 +325,7 @@ class ResultCollector:
 
         bench_res = BenchResult(bench_cfg)
         bench_res.ds = xr.Dataset(data_vars=data_vars, coords=dims_cfg.coords)
+        bench_res.ds = assign_point_coords(bench_res.ds, bench_cfg.input_vars)
         # Record the blob cache dir here, where the dataset that will hold the
         # blob cells is created, rather than only at the end of a sweep: the same
         # collect_cache_dir() call decides where _materialize_dataset_value writes
@@ -832,7 +846,9 @@ class ResultCollector:
                 logger.info("did not detect any historical data")
             else:
                 logger.info("loading historical data from cache")
-                ds_old = record["dataset"]
+                ds_old = collapse_over_time_coords(record["dataset"], dataset)
+                record = dict(record)
+                record["dataset"] = ds_old
                 execution_metadata = dict(record.get("event_metadata", {}))
                 incompatible = incompatible_reason(ds_old, dataset)
                 if incompatible:
@@ -848,9 +864,10 @@ class ResultCollector:
                     )
                     events.extend(reconcile_events)
                 else:
-                    # No column information (result_vars not supplied): plain
-                    # append, preserving whatever metadata the record carries.
-                    merged = xr.concat([ds_old, dataset], "over_time")
+                    # No column information (result_vars not supplied): append,
+                    # preserving whatever metadata the record carries. Keep each
+                    # point's input coords one-dimensional, as reconcile does.
+                    merged = _concat_keep_dim_coords(ds_old, dataset)
                     columns_meta = record.get("columns") or {}
                     retired = record.get("retired") or {}
 

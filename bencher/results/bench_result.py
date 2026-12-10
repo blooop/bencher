@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     # module's own import chain pulls in.
     from collections.abc import Callable, Sequence
 
+    import pandas as pd
     from param import Parameter
 
     from bencher.bench_cfg import BenchCfg
@@ -90,6 +91,12 @@ def _says_nothing_to_show(panes: pn.layout.ListPanel) -> bool:
         and isinstance(panes[0], pn.pane.Markdown)
         and panes[0].object == NO_PLOTTERS_MESSAGE
     )
+
+
+def _callback_name(cb: Callable) -> str:
+    """A readable name for a plot callback, also when ``add_plot_callback`` wrapped it in a partial."""
+    func = getattr(cb, "func", cb)
+    return getattr(func, "__name__", repr(func))
 
 
 class BenchResult(
@@ -149,6 +156,43 @@ class BenchResult(
         self.n_attempted: int = 0
         self.collected_identity: SweepIdentity | None = None
         self.collected_series: str | None = None
+
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        input_vars: list[str],
+        result_vars: list[str | Parameter],
+        *,
+        bench_name: str = "imported",
+        title: str | None = None,
+    ) -> BenchResult:
+        """Make a result from a table of samples that you measured outside bencher.
+
+        Each row is one sample. Rows with equal values in the ``input_vars`` columns
+        become repeats of one point, in row order; a point with fewer rows is padded
+        with NaN. The result is a points sweep (one ``point`` dim, the inputs as
+        coordinates), so ``bencher compare``, claims, ``result_to_json`` and the report
+        accept it. It does not fill the sample cache and does not join a history.
+
+        Args:
+            df: one row per sample.
+            input_vars: the names of the input columns.
+            result_vars: result columns: a name (becomes a ``ResultFloat``) or a
+                ``ResultFloat`` or ``ResultBool`` whose ``name`` is the column name.
+            bench_name: the benchmark name of the result.
+            title: the title of the result; defaults to ``bench_name``.
+
+        Raises:
+            ValueError: a missing column, no rows, an empty input value, a result
+                column that is not numeric, a column named ``point``, ``repeat`` or
+                ``over_time``, or a column that is both an input and a result. The
+                message names the column.
+            TypeError: a result var that is not a ``ResultFloat`` or ``ResultBool``.
+        """
+        from bencher.results.points_result import points_result
+
+        return points_result(df, input_vars, result_vars, bench_name=bench_name, title=title)
 
     @property
     def n_failed(self) -> int:
@@ -318,7 +362,13 @@ class BenchResult(
              pn.panel: A panel representation of the results, or None if no plot_callbacks defined
         """
         if self.bench_cfg.plot_callbacks is not None:
-            return pn.Column(*[cb(self) for cb in self.bench_cfg.plot_callbacks])
+            col = pn.Column()
+            for cb in self.bench_cfg.plot_callbacks:
+                try:
+                    col.append(cb(self))
+                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                    col.append(report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc))
+            return col
         return None
 
     def to_bench_data(self, render_kwargs: dict | None = None) -> BenchData:
@@ -691,12 +741,13 @@ class BenchResult(
         # An overlay needs history to plot against: the absolute method has
         # none, and a first run has a report but only one over_time point.
         overlay_vars = self.regression_overlay_vars()
-        plottable = [r for r in report.results if r.variable in overlay_vars]
+        pooled = [r for r in report.results if r.cell is None]
+        plottable = [r for r in pooled if r.variable in overlay_vars]
         if not report.has_regressions and not plottable:
             return []
 
-        regressed = len(report.regressed_variables)
-        total = len(report.results)
+        regressed = len({r.variable for r in report.regressed_variables})
+        total = len(pooled)
         subtitle = (
             f"{regressed} of {total} metric(s) regressed against their history"
             if regressed

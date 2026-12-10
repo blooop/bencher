@@ -11,14 +11,17 @@ from __future__ import annotations
 import logging
 import math
 import numbers
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from bencher.history import BIRTH_ATTR
+from bencher.change_stats import _CELL_ALPHA, MIN_SAMPLES, _mean_interval, _welch_interval
+from bencher.history import BIRTH_ATTR, points_cells_of_every_run
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
+from bencher.verdict import cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,6 +55,7 @@ _MIN_POINTS_FOR_STEP = 2
 
 # Fewest history points for which the median + MAD noise scale is trusted.
 _MIN_ROBUST_HISTORY = 4
+
 
 # Marker appended to a young-baseline regression's Variable cell in the markdown
 # table (young regressions are reported but never block — see young_baseline).
@@ -97,6 +101,9 @@ class RegressionResult:
     # (freshly added column, or restarted by a meaning_version bump). Young
     # regressions are reported but never trigger regression_fail.
     young_baseline: bool = False
+    # The input cell this result checks (input name -> value), or None for the
+    # result on the mean over the whole grid.
+    cell: dict | None = None
 
     def render_png(
         self,
@@ -150,6 +157,8 @@ class RegressionResult:
         # Emitted only when set so the base JSON contract stays byte-stable.
         if self.young_baseline:
             out["young_baseline"] = True
+        if self.cell is not None:
+            out["cell"] = dict(self.cell)
         return out
 
 
@@ -182,7 +191,8 @@ class RegressionReport:
         if not regressed:
             lines.append("No regressions detected.")
         else:
-            lines.append(f"Regressions detected in {len(regressed)} variable(s):")
+            n_vars = len({r.variable for r in regressed})
+            lines.append(f"Regressions detected in {n_vars} variable(s):")
             for r in regressed:
                 line = _format_summary_line(r)
                 if r.young_baseline:
@@ -193,7 +203,8 @@ class RegressionReport:
     def to_markdown(self) -> str:
         """Return a nicely formatted Markdown summary of all regression results."""
         regressed = self.regressed_variables
-        passed = [r for r in self.results if not r.regressed]
+        regressed_names = {r.variable for r in regressed}
+        passed = [r for r in self.results if r.cell is None and r.variable not in regressed_names]
 
         lines: list[str] = []
         if regressed:
@@ -343,12 +354,19 @@ def method_cells(r: RegressionResult) -> MethodCells:
     )
 
 
+def _result_label(r: RegressionResult) -> str:
+    """The variable, and its cell when it has one: ``cost @ object=mug, speed=1.0``."""
+    if r.cell is None:
+        return r.variable
+    return f"{r.variable} @ {cell_label(r.cell)}"
+
+
 def _format_summary_line(r: RegressionResult) -> str:
     cells = method_cells(r)
     if cells.summary_standalone:
-        return f"  {r.variable}: {cells.summary_lead} (method={r.method})"
+        return f"  {_result_label(r)}: {cells.summary_lead} (method={r.method})"
     return (
-        f"  {r.variable}: {cells.summary_lead} "
+        f"  {_result_label(r)}: {cells.summary_lead} "
         f"(baseline={r.baseline_value:.4g}, current={r.current_value:.4g}, "
         f"method={r.method}, threshold={cells.threshold})"
     )
@@ -356,7 +374,7 @@ def _format_summary_line(r: RegressionResult) -> str:
 
 def _format_markdown_row(r: RegressionResult) -> str:
     cells = method_cells(r)
-    variable = f"{r.variable} {_YOUNG_MARKER}" if r.young_baseline else r.variable
+    variable = f"{_result_label(r)} {_YOUNG_MARKER}" if r.young_baseline else _result_label(r)
     return (
         f"| {variable} | {cells.change} | {cells.baseline} | "
         f"{r.current_value:.4g} | {r.method} | {cells.threshold} |"
@@ -1534,6 +1552,152 @@ def _run_check(
     raise ValueError(f"Unknown regression check method '{check_method}'")
 
 
+def _cell_move_is_clear(
+    check_method: str,
+    current: np.ndarray,
+    historical: np.ndarray,
+    threshold: float,
+    direction: OptDir,
+    alpha: float,
+) -> tuple[bool, str]:
+    """Whether a cell's move is clear of its own noise, and a note that says why.
+
+    The interval is a two-sided ``1 - alpha`` Welch t interval of the change in the
+    cell mean (current samples against the history samples), or for ``absolute`` a
+    t interval of the cell mean against the limit. The move is clear when the whole
+    interval lies on the bad side of 0 (or of the limit). With no estimate of the
+    noise (one sample on each side) the cell is not judged: it never counts.
+    """
+    if check_method == "absolute":
+        interval = _mean_interval(current, alpha)
+        ref = threshold
+    else:
+        interval = _welch_interval(historical, current, alpha)
+        ref = 0.0
+    if interval is None:
+        return False, "not judged: too few samples"
+    _, low, high = interval
+    if direction == OptDir.minimize:
+        clear = low > ref
+    elif direction == OptDir.maximize:
+        clear = high < ref
+    else:
+        clear = low > ref or high < ref
+    what = "cell mean" if check_method == "absolute" else "change"
+    return clear, f"{100.0 * (1.0 - alpha):.4g}% CI of the {what} [{low:.4g}, {high:.4g}]"
+
+
+def _coord_value(value: Any) -> Any:
+    """A coordinate value as a plain Python scalar, for the ``cell`` dict and its label."""
+    return value.item() if hasattr(value, "item") else value
+
+
+def _check_cells(
+    da: xr.DataArray,
+    checks: dict,
+    *,
+    var_name: str,
+    direction: OptDir,
+    is_override: bool,
+    dual_band_percentage: float,
+    time_coord: np.ndarray,
+    young: bool,
+) -> tuple[list[RegressionResult], int]:
+    """Run each check on every cell of the input grid; return the cells that regressed.
+
+    Also returns the count of cells that are not judged: with one sample on each
+    side (or no history) there is no estimate of the noise, so the cell never counts.
+
+    A cell counts when its check fires on the cell mean and the move is clear of the
+    cell's noise (:func:`_cell_move_is_clear`). Each cell's interval is at level
+    ``1 - _CELL_ALPHA / m`` over the *m* cells that have a current sample
+    (Bonferroni), so a grid with no change raises a false alarm in at most about
+    ``_CELL_ALPHA`` of runs, however many cells it has.
+    """
+    input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
+    if not input_dims:  # one cell is the pooled result
+        return [], 0
+    stacked = da.stack(_cell=input_dims)
+    order = ["_cell", "over_time", *(d for d in stacked.dims if d not in ("_cell", "over_time"))]
+    values = np.asarray(stacked.transpose(*order).values, dtype=float)
+    values = values.reshape(values.shape[0], values.shape[1], -1)
+    index = stacked.indexes["_cell"]
+
+    current_counts = np.isfinite(values[:, -1, :]).sum(axis=1)
+    n_cells = int((current_counts > 0).sum())
+    if n_cells < 2:  # noqa: PLR2004 - one cell is the pooled result
+        return [], 0
+    alpha = _CELL_ALPHA / n_cells
+
+    out: list[RegressionResult] = []
+    not_judged = 0
+    for i in np.nonzero(current_counts)[0]:
+        current = _clean_1d(values[i, -1, :])
+        hist_runs = values[i, :-1, :]
+        historical = _clean_1d(hist_runs)
+        if not _cell_can_be_judged(checks, len(current), len(historical)):
+            not_judged += 1
+            continue
+        if hist_runs.shape[0] and len(historical):
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                time_means = np.nanmean(hist_runs, axis=1)
+        else:
+            time_means = None
+        unjudged_firing = False
+        for check_method, threshold in checks.items():
+            with_history = check_method not in _HISTORY_FREE_METHODS
+            if with_history and time_means is None:
+                continue
+            if check_method == "absolute" and direction == OptDir.none:
+                continue
+            result = _run_check(
+                check_method,
+                threshold,
+                var_name=var_name,
+                direction=direction,
+                current_mean_scalar=np.array([float(current.mean())]),
+                time_means_arr=time_means,
+                historical_clean=historical,
+                dual_band_percentage=dual_band_percentage,
+                allow_sparse_fallback=not is_override,
+            )
+            if result is None or not result.regressed:
+                continue
+            clear, note = _cell_move_is_clear(
+                check_method, current, historical, threshold, direction, alpha
+            )
+            if not clear:
+                unjudged_firing |= note.startswith("not judged")
+                continue
+            key = index[i] if isinstance(index[i], tuple) else (index[i],)
+            result.cell = {d: _coord_value(v) for d, v in zip(input_dims, key, strict=True)}
+            result.details = f"{result.details}; {note} over {n_cells} cells"
+            result.young_baseline = with_history and young
+            _attach_plot_metadata(
+                result,
+                time_coord=time_coord,
+                current_samples=current,
+                time_means=time_means if with_history else None,
+                hist_samples_flat=None,
+                hist_x_flat=None,
+            )
+            out.append(result)
+        not_judged += unjudged_firing
+    return out, not_judged
+
+
+def _cell_can_be_judged(checks: dict, n_current: int, n_history: int) -> bool:
+    """Whether some check has an estimate of the cell's noise (see :func:`_cell_move_is_clear`)."""
+    for check_method in checks:
+        if check_method == "absolute":
+            if n_current >= MIN_SAMPLES:
+                return True
+        elif n_current and n_history and max(n_current, n_history) >= MIN_SAMPLES:
+            return True
+    return False
+
+
 def _history_points_since_birth(dataset: xr.Dataset, da: xr.DataArray) -> int:
     """Historical over_time points available for *da*, excluding the current run.
 
@@ -1649,7 +1813,8 @@ def detect_regressions(
             continue
         is_override = var_name in overrides
 
-        da = dataset[var_name]
+        # A changed points list leaves empty cells; compare only the points of every run.
+        da = points_cells_of_every_run(dataset[var_name], dataset)
         direction = rv.direction if hasattr(rv, "direction") else OptDir.none
 
         # Points since the column's birth (history reconciliation stamps the
@@ -1706,5 +1871,24 @@ def detect_regressions(
                 hist_x_flat=hist_x_flat if with_history else None,
             )
             report.results.append(result)
+
+        # Each cell of the grid as well as the grid mean: a move in one cell barely
+        # moves the mean. Only cells that regressed are listed, so a clean report
+        # keeps its length.
+        cell_results, not_judged = _check_cells(
+            da,
+            checks,
+            var_name=var_name,
+            direction=direction,
+            is_override=is_override,
+            dual_band_percentage=regression_percentage,
+            time_coord=time_coord,
+            young=history_points < min_history,
+        )
+        if not_judged:
+            for r in report.results:
+                if r.variable == var_name and r.cell is None:
+                    r.details = f"{r.details}; {not_judged} cell(s) not judged: too few samples"
+        report.results.extend(cell_results)
 
     return report

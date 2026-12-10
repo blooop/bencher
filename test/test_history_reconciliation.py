@@ -735,5 +735,288 @@ class TestDataVarColumns(unittest.TestCase):
         assert set(cols) == {"pos_x", "pos_y", "a"}
 
 
+class _PointsWorker(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), units="m")
+    b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    cost = bn.ResultFloat(units="s")
+
+    def benchmark(self):
+        self.cost = self.a * 10 + self.b
+
+
+_POINTS = [{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}, {"a": 0.5, "b": 0.6}]
+
+
+def _points_history(lists, input_vars_of=lambda pts: [bn.PointsSweep(pts)]):
+    """Run one over_time history with one run for each entry of *lists*."""
+    tag = f"points-history-{uuid.uuid4().hex}"
+    res = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for i, pts in enumerate(lists):
+            bench = _PointsWorker().to_bench(
+                BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+            )
+            res = bench.plot_sweep(
+                "points history",
+                input_vars=input_vars_of(pts),
+                result_vars=["cost"],
+                time_src=f"ev{i}",
+            )
+    return res.to_xarray()
+
+
+def test_points_list_change_keeps_point_coords():
+    """A changed points list joins the history; the input coords stay one value per point."""
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    ds = _points_history([_POINTS, _POINTS, swapped])
+    assert ds.sizes["over_time"] == 3
+    assert ds.sizes["point"] == 4
+    assert ds["a"].dims == ("point",)
+    assert ds["b"].dims == ("point",)
+    assert not np.isnan(ds["a"].values).any()
+    assert sorted(ds["a"].values.tolist()) == [0.1, 0.3, 0.5, 0.7]
+    cost = ds["cost"].squeeze(drop=True)
+    new_point = cost.sel(point=cost["point"][ds["a"].values == 0.7].item())
+    old_point = cost.sel(point=cost["point"][ds["a"].values == 0.5].item())
+    assert np.isnan(new_point.isel(over_time=[0, 1]).values).all()
+    assert not np.isnan(new_point.isel(over_time=2).values).any()
+    assert np.isnan(old_point.isel(over_time=2).values).all()
+
+
+def test_points_history_with_the_same_list_has_no_empty_cells():
+    ds = _points_history([_POINTS, _POINTS])
+    assert ds.sizes["point"] == 3
+    assert ds["a"].dims == ("point",)
+    assert list(ds["a"].values) == [0.1, 0.3, 0.5]
+    assert not np.isnan(ds["cost"].values).any()
+
+
+def test_grid_history_is_unchanged():
+    def grid(_pts):
+        return [_PointsWorker.param.a.with_sample_values([0.1, 0.2])]
+
+    ds = _points_history([None, None], input_vars_of=grid)
+    assert set(ds["cost"].dims) == {"a", "repeat", "over_time"}
+    assert ds.sizes["a"] == 2
+    assert ds.sizes["over_time"] == 2
+    assert not np.isnan(ds["cost"].values).any()
+
+
+def _cost_at(ds, a):
+    """The cost of the point whose input ``a`` is *a*, one value per run."""
+    cost = ds["cost"].squeeze("repeat", drop=True)
+    return cost.sel(point=cost["point"][ds["a"].values == a].item()).values
+
+
+@pytest.mark.parametrize(
+    "lists",
+    [
+        pytest.param([_POINTS, _POINTS[:2]], id="removed"),
+        pytest.param([_POINTS[:2], _POINTS], id="added"),
+        pytest.param([_POINTS[:1], [{"a": 0.7, "b": 0.8}, {"a": 0.9, "b": 0.1}]], id="all-new"),
+    ],
+)
+def test_points_list_of_another_length_keeps_the_history(lists):
+    """A run that adds or removes a point joins the history, it does not discard it."""
+    ds = _points_history(lists)
+    assert ds.sizes["over_time"] == 2
+    labels = {tuple(sorted(p.items())) for pts in lists for p in pts}
+    assert ds.sizes["point"] == len(labels)
+    assert ds["a"].dims == ("point",)
+    first_a = {p["a"] for p in lists[0]}
+    second_a = {p["a"] for p in lists[1]}
+    for a in first_a | second_a:
+        cell = _cost_at(ds, a)
+        assert np.isnan(cell[0]) == (a not in first_a)
+        assert np.isnan(cell[1]) == (a not in second_a)
+
+
+def test_points_list_kept_after_a_swap_keeps_the_history():
+    """After a swap the history has more points than the list; the next run still joins."""
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    ds = _points_history([_POINTS, swapped, swapped])
+    assert ds.sizes["over_time"] == 3
+    assert ds.sizes["point"] == 4
+    assert np.isnan(_cost_at(ds, 0.5)[1:]).all()
+    assert not np.isnan(_cost_at(ds, 0.7)[1:]).any()
+
+
+def test_points_history_written_by_a_plain_concat_still_joins(monkeypatch):
+    """A record whose input coord has an over_time dim (a plain concat after a swap,
+    as the code before this fix wrote it) joins the next run, with one value per point."""
+    from bencher import history
+
+    swapped = [*_POINTS[:2], {"a": 0.7, "b": 0.8}]
+    tag = f"points-old-record-{uuid.uuid4().hex}"
+
+    def run(i, pts):
+        bench = _PointsWorker().to_bench(
+            BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+        )
+        return bench.plot_sweep(
+            "points old record",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            history,
+            "_concat_keep_dim_coords",
+            lambda old, fresh: xr.concat([old, fresh], "over_time", join="outer"),
+        )
+        run(0, _POINTS)
+        assert run(1, swapped).to_xarray()["a"].dims == ("over_time", "point")
+    ds = run(2, _POINTS).to_xarray()
+    assert ds.sizes["over_time"] == 3
+    assert ds["a"].dims == ("point",)
+    assert sorted(ds["a"].values.tolist()) == [0.1, 0.3, 0.5, 0.7]
+
+
+@pytest.mark.parametrize(
+    "lists",
+    [
+        pytest.param([_POINTS, [*_POINTS, {"a": 0.9, "b": 0.9}]], id="added"),
+        pytest.param([_POINTS, _POINTS[1:]], id="removed"),
+        pytest.param([_POINTS, [*_POINTS[:2], {"a": 0.9, "b": 0.9}]], id="swapped"),
+        pytest.param([_POINTS, _POINTS[:2], _POINTS], id="removed-then-back"),
+    ],
+)
+def test_points_list_change_is_not_a_regression(lists):
+    """An empty cell is not a change: only the points of every run are compared."""
+    tag = f"points-regression-{uuid.uuid4().hex}"
+    for i, pts in enumerate(lists):
+        bench = _PointsWorker().to_bench(
+            BenchRunCfg(
+                over_time=True,
+                clear_history=(i == 0),
+                run_tag=tag,
+                auto_plot=False,
+                regression_detection=True,
+            )
+        )
+        res = bench.plot_sweep(
+            "points regression",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+        assert res.to_xarray().sizes["over_time"] == i + 1
+        assert not res.regression_report.has_regressions, res.regression_report.summary()
+
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", DeprecationWarning)
+
+    class _HmapWorker(bn.ParametrizedSweep):
+        a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+        out = bn.ResultHmap()
+
+        def benchmark(self):
+            import holoviews as hv
+
+            self.out = hv.Text(0, 0, str(self.a))
+
+
+def test_points_history_with_no_data_var_keeps_point_coords():
+    """A history with no data-var result (only a ResultHmap) still keeps a(point)."""
+    tag = f"points-hmap-{uuid.uuid4().hex}"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for i, pts in enumerate([[0.1, 0.3], [0.1, 0.5]]):
+            bench = _HmapWorker().to_bench(
+                BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+            )
+            res = bench.plot_sweep(
+                "points hmap",
+                input_vars=[bn.PointsSweep([{"a": x} for x in pts])],
+                result_vars=["out"],
+                time_src=f"ev{i}",
+            )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert ds["a"].dims == ("point",)
+    assert ds["a"].values.tolist() == [0.1, 0.3, 0.5]
+
+
+class _ScaledPointsWorker(_PointsWorker):
+    scale = 1.0
+
+    def benchmark(self):
+        self.cost = (self.a * 10 + self.b) * _ScaledPointsWorker.scale
+
+
+def test_points_list_change_keeps_a_real_change_a_regression(monkeypatch):
+    """A shared point whose value changes is still a regression when the list changes."""
+    tag = f"points-real-regression-{uuid.uuid4().hex}"
+    for i, (pts, scale) in enumerate([(_POINTS, 1.0), ([*_POINTS[1:], {"a": 0.9, "b": 0.9}], 2.0)]):
+        monkeypatch.setattr(_ScaledPointsWorker, "scale", scale)
+        bench = _ScaledPointsWorker().to_bench(
+            BenchRunCfg(
+                over_time=True,
+                clear_history=(i == 0),
+                run_tag=tag,
+                auto_plot=False,
+                regression_detection=True,
+            )
+        )
+        res = bench.plot_sweep(
+            "points real regression",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    assert res.to_xarray().sizes["over_time"] == 2
+    assert res.regression_report.has_regressions
+
+
+class _MixedPointsWorker(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 10.0))
+    s = bn.StringSweep(["x", "a_long_value"])
+    cost = bn.ResultFloat()
+
+    def benchmark(self):
+        self.cost = float(self.a) + len(self.s)
+
+
+def test_points_history_input_coords_keep_old_values_of_another_dtype():
+    """An older run's input value is not cast to the newest run's narrower dtype."""
+    tag = f"points-dtype-{uuid.uuid4().hex}"
+    lists = [[{"a": 1.5, "s": "a_long_value"}], [{"a": 2, "s": "x"}]]
+    for i, pts in enumerate(lists):
+        bench = _MixedPointsWorker().to_bench(
+            BenchRunCfg(over_time=True, clear_history=(i == 0), run_tag=tag, auto_plot=False)
+        )
+        res = bench.plot_sweep(
+            "points dtype",
+            input_vars=[bn.PointsSweep(pts)],
+            result_vars=["cost"],
+            time_src=f"ev{i}",
+        )
+    ds = res.to_xarray()
+    assert ds.sizes["over_time"] == 2
+    assert sorted(ds["a"].values.tolist()) == [1.5, 2.0]
+    assert sorted(ds["s"].values.tolist()) == ["a_long_value", "x"]
+
+
+def test_points_history_input_coords_of_mixed_kinds_keep_their_values():
+    """A number in one run and a str in another stay a number and a str."""
+    from bencher.history import _concat_keep_dim_coords
+
+    def run(t, label, value):
+        return xr.Dataset(
+            {"cost": (("point", "over_time"), [[1.0]])},
+            coords={"point": [label], "over_time": [t], "a": ("point", np.asarray([value]))},
+        )
+
+    merged = _concat_keep_dim_coords(run(0, "p1", 3), run(1, "p2", "x"))
+    assert merged["a"].values.tolist() == [3, "x"]
+    merged = _concat_keep_dim_coords(run(0, "p1", True), run(1, "p2", 2.5))
+    assert merged["a"].values.tolist() == [True, 2.5]
+    assert isinstance(merged["a"].values[0], (bool, np.bool_))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -190,6 +190,94 @@ def validate_declared_vars(
     return input_vars, result_vars, const_vars
 
 
+def resolve_point_inputs(
+    input_vars: list[param.Parameter],
+    const_vars: list[list],
+    *,
+    explicit_const: bool,
+    input_cfg: ParametrizedSweep | type[ParametrizedSweep] | None,
+) -> list[list]:
+    """Check the keys of every :class:`PointsSweep` and drop them from the constants.
+
+    A point sets its inputs, so a default constant for the same input would run every
+    point at the default. Such defaults are dropped. A clash that the caller wrote is an
+    error: a point key that is also another input variable, a key in two points
+    sweeps, a key that the caller passed in ``const_vars``, or a key that is not an
+    input of ``input_cfg``. The name of a points sweep must not be an input
+    variable, an input of ``input_cfg``, or a key in ``const_vars``. ``input_cfg`` is
+    the worker class instance, or for a function worker its input config class; it
+    also gives each point key its units.
+
+    Returns:
+        The constants with the point keys removed.
+
+    Raises:
+        ValueError: On any of the clashes above.
+    """
+    from bencher.variables.inputs import PointsSweep
+
+    points_sweeps = [iv for iv in input_vars if isinstance(iv, PointsSweep)]
+    if not points_sweeps:
+        return const_vars
+    other_inputs = {iv.name for iv in input_vars if not isinstance(iv, PointsSweep)}
+    worker_inputs = (
+        {p.name: p for p in input_cfg.get_inputs_only()} if input_cfg is not None else None
+    )
+    cfg_name = input_cfg.__name__ if isinstance(input_cfg, type) else type(input_cfg).__name__
+    const_names = {cv[0].name for cv in const_vars}
+    owner: dict[str, str] = {}
+    for ps in points_sweeps:
+        if ps.name in other_inputs:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also an input variable. "
+                f"Give the points sweep another name."
+            )
+        if worker_inputs is not None and ps.name in worker_inputs:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also an input of "
+                f"{cfg_name}. Give the points sweep another name."
+            )
+        if ps.name in const_names:
+            raise ValueError(
+                f"Points sweep name '{ps.name}' is also in const_vars. "
+                f"Give the points sweep another name."
+            )
+        for key in ps.point_keys():
+            if key in other_inputs:
+                raise ValueError(
+                    f"Point key '{key}' is also an input variable; a point sets it already. "
+                    f"Remove '{key}' from input_vars or from the points."
+                )
+            if key in owner:
+                raise ValueError(
+                    f"Point key '{key}' is set by two points sweeps ('{owner[key]}' and "
+                    f"'{ps.name}')"
+                )
+            owner[key] = ps.name
+            if worker_inputs is not None:
+                if key not in worker_inputs:
+                    raise ValueError(
+                        f"Point key '{key}' is not an input of "
+                        f"{cfg_name}; its inputs are "
+                        f"{sorted(worker_inputs)}"
+                    )
+                units = getattr(worker_inputs[key], "units", None)
+                if units is not None:
+                    ps.point_units[key] = units
+    kept = []
+    for cv in const_vars:
+        name = cv[0].name
+        if name in owner:
+            if explicit_const:
+                raise ValueError(
+                    f"'{name}' is in const_vars and is also set by the points of "
+                    f"'{owner[name]}'. Remove it from one of them."
+                )
+            continue
+        kept.append(cv)
+    return kept
+
+
 # Metadata keys that must never be forwarded to the worker function.
 _META_KEYS = frozenset({"over_time", "time_event"})
 

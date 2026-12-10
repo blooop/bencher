@@ -53,12 +53,17 @@ from bencher.results.rerun_timeline import (
 )
 from bencher.sample_order import SampleOrder
 from bencher.source_link import source_of
-from bencher.sweep_executor import SweepExecutor, validate_declared_vars, worker_kwargs_wrapper
+from bencher.sweep_executor import (
+    SweepExecutor,
+    resolve_point_inputs,
+    validate_declared_vars,
+    worker_kwargs_wrapper,
+)
 from bencher.sweep_timings import SweepTimings, phase_timer
 from bencher.utils import AGG_FN_MAP, AggFn, normalize_agg_fn, params_to_str, resolve_aggregate
-from bencher.variables.inputs import IntSweep
+from bencher.variables.inputs import IntSweep, PointsSweep
 from bencher.variables.parametrised_sweep import ParametrizedSweep
-from bencher.variables.results import SCALAR_RESULT_TYPES, ResultHmap
+from bencher.variables.results import SCALAR_RESULT_TYPES, ResultFloat, ResultHmap
 from bencher.variables.sweep_base import hash_sha1
 from bencher.worker_job import WorkerJob
 
@@ -325,6 +330,9 @@ class Bench(BenchPlotServer):
             if self.report.bench_name is None:
                 self.report.bench_name = self.bench_name
         self.results = []
+        # The samples results of optimize() calls: in self.results, but not sweeps
+        # whose variables a later optimize() should default to.
+        self._optimize_sample_results: list[BenchResult] = []
 
         self.bench_cfg_hashes = []  # a list of hashes that point to benchmark results
         self.last_run_cfg = None  # cached run_cfg used to pass to the plotting function
@@ -478,6 +486,13 @@ class Bench(BenchPlotServer):
         group_cb: Callable = combinations if relationship_cb is None else relationship_cb
         if input_vars is None:
             input_vars = self.worker_class_instance.get_inputs_only()
+        for iv in input_vars:
+            if isinstance(iv, PointsSweep):
+                raise ValueError(  # noqa: TRY004
+                    f"sweep_sequential() cannot sweep the points sweep '{iv.name}': its points "
+                    "are not one input to group with others. Pass the sweep variables of its "
+                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                )
         results = []
         for it in range(iterations):
             for input_group in group_cb(input_vars, group_size):
@@ -713,6 +728,16 @@ class Bench(BenchPlotServer):
         input_vars_in, result_vars_in, const_vars_in = validate_declared_vars(
             input_vars_in, result_vars_in, const_vars_in
         )
+        const_vars_in = resolve_point_inputs(
+            input_vars_in,
+            const_vars_in,
+            explicit_const=const_vars is not None,
+            input_cfg=(
+                self.worker_class_instance
+                if self.worker_class_instance is not None
+                else self.worker_input_cfg
+            ),
+        )
 
         if title is None:
             if len(input_vars_in) > 0:
@@ -918,6 +943,22 @@ class Bench(BenchPlotServer):
         Raises:
             FileNotFoundError: If only_plot=True and no cached results exist
         """
+        try:
+            return self._run_sweep(bench_cfg, run_cfg, time_src, sample_order)
+        finally:
+            # The benchmark_inputs and history caches each hold an open sqlite
+            # connection. Close them when the sweep ends, also when it raises;
+            # the next sweep on this Bench opens them again on first access.
+            self._collector.close_caches()
+
+    def _run_sweep(
+        self,
+        bench_cfg: BenchCfg,
+        run_cfg: BenchRunCfg,
+        time_src: datetime | None,
+        sample_order: SampleOrder,
+    ) -> BenchResult:
+        """Body of :meth:`run_sweep`; the caller closes the collector caches."""
         timings = SweepTimings()
 
         if caches_disabled_by_env():
@@ -1659,6 +1700,8 @@ class Bench(BenchPlotServer):
             )
 
         # --- run optimisation -------------------------------------------
+        sample_vars = [r for r in result_vars_only if isinstance(r, ResultFloat)]
+        samples: list[dict] = []
         objective = self._make_optuna_objective(
             optuna_vars,
             constant_inputs,
@@ -1667,12 +1710,18 @@ class Bench(BenchPlotServer):
             agg_vars=agg_vars,
             agg_callable=agg_callable,
             repeats=repeats,
+            samples=samples,
+            sample_names=[r.name for r in sample_vars],
         )
         study.optimize(objective, n_trials=n_trials, catch=catch)
 
         # --- clean up cache -------------------------------------------------
         logger.info(self.sample_cache.stats())
         self.sample_cache.close()
+
+        samples_res = self._optimize_samples_result(
+            samples, [v.name for v in optuna_vars + agg_vars], sample_vars, title, plot
+        )
 
         result = OptimizeResult(
             study=study,
@@ -1685,11 +1734,14 @@ class Bench(BenchPlotServer):
             )
             if needs_agg
             else None,
+            result=samples_res,
         )
 
         if plot and self.results:
             for res in self.results:
-                self.report.append_to_result(res, res.to_optuna_plots())
+                # A samples result is a points result: it cannot become a study.
+                if not any(res is o for o in self._optimize_sample_results):
+                    self.report.append_to_result(res, res.to_optuna_plots())
 
         return result
 
@@ -1962,8 +2014,10 @@ class Bench(BenchPlotServer):
         const_vars_in = deepcopy(const_vars)
 
         # Prefer variables from the last plot_sweep result so that
-        # optimize() matches the preceding sweep by default.
-        last_cfg = self.results[-1].bench_cfg if self.results else None
+        # optimize() matches the preceding sweep by default. The samples result of an
+        # earlier optimize() is not a sweep: its points are what that study tried.
+        sweeps = [r for r in self.results if not any(r is o for o in self._optimize_sample_results)]
+        last_cfg = sweeps[-1].bench_cfg if sweeps else None
         if last_cfg is not None:
             if input_vars_in is None:
                 input_vars_in = deepcopy(last_cfg.input_vars)
@@ -2011,6 +2065,14 @@ class Bench(BenchPlotServer):
 
         input_vars_in = _convert_seq(input_vars_in, "input")
         result_vars_in = _convert_seq(result_vars_in, "result")
+        for iv in input_vars_in:
+            if isinstance(iv, PointsSweep):
+                # ValueError: the variable is valid; its use as a search space is not.
+                raise ValueError(  # noqa: TRY004
+                    f"optimize() cannot search over the points sweep '{iv.name}': a list of "
+                    "chosen points is not a search space. Pass the sweep variables of its "
+                    f"inputs ({', '.join(iv.point_keys())}) as input_vars instead."
+                )
 
         if isinstance(const_vars_in, dict):
             const_vars_in = list(const_vars_in.items())
@@ -2029,7 +2091,9 @@ class Bench(BenchPlotServer):
         """Build a deterministic cache key from an input dict and tag."""
         return hash_sha1((sorted(inputs.items()), tag))
 
-    def _warm_from_results(self, study: optuna.Study, target_names: list[str]) -> int:
+    def _warm_from_results(
+        self, study: optuna.Study, target_names: list[str], input_vars: Sequence = ()
+    ) -> int:
         """Seed *study* from in-memory BenchResult objects. Returns count added.
 
         *target_names* are the study's objectives, which need not be the sweep's: a
@@ -2041,20 +2105,32 @@ class Bench(BenchPlotServer):
 
         ``self.results`` holds whatever sweeps this bench has run, so a result that
         records none of the study's objectives is not a mismatch to report -- it is
-        simply not a seed. That is what the broad ``except`` is for, and it means a
-        study whose targets *no* result records still reads as one with nothing
-        cached.
+        simply not a seed, and it is skipped quietly. So a study whose targets *no*
+        result records still reads as one with nothing cached. A result that does
+        record them and still gives no trial is a seed that was lost: that is logged
+        as a warning with the reason, not hidden.
+
+        *input_vars* are the study's sweep variables: they turn the points of a
+        points result (e.g. the samples of an earlier study) into trial params.
         """
         added = 0
+        point_vars = {iv.name: iv for iv in input_vars}
         for res in self.results:
+            if len(res.ds.sizes) == 0:
+                continue
+            if not set(target_names) <= set(res.bench_cfg.optuna_targets()):
+                logger.debug("Result '%s' records no study target", res.bench_cfg.title)
+                continue
             try:
-                if len(res.ds.sizes) > 0:
-                    trials = res.bench_results_to_optuna_trials(True, target_names)
-                    for trial in trials:
-                        trial.user_attrs[WARM_STARTED] = True
-                    study.add_trials(trials)
-                    added += len(trials)
-            except Exception:
+                trials = res.bench_results_to_optuna_trials(
+                    True, target_names, point_vars=point_vars
+                )
+                for trial in trials:
+                    trial.user_attrs[WARM_STARTED] = True
+                study.add_trials(trials)
+                added += len(trials)
+            except Exception as e:
+                logger.warning("Warm start could not use result '%s': %s", res.bench_cfg.title, e)
                 logger.debug("Failed to warm-start from result", exc_info=True)
         return added
 
@@ -2137,11 +2213,53 @@ class Bench(BenchPlotServer):
         target_names: list[str],
     ) -> int:
         """Seed *study* with cached evaluations. Returns count of added trials."""
-        added = self._warm_from_results(study, target_names)
+        added = self._warm_from_results(study, target_names, input_vars)
         added += self._warm_from_sample_cache(
             study, bench_cfg, input_vars, constant_inputs, target_names
         )
         return added
+
+    def _optimize_samples_result(
+        self,
+        samples: list[dict],
+        input_names: list[str],
+        result_vars: list[ResultFloat],
+        title: str,
+        plot: bool,
+    ) -> BenchResult | None:
+        """Make the points result that ``OptimizeResult.result`` holds.
+
+        Rows with equal inputs become repeats of one point, so a design the study
+        tried twice gets more repeats. The result joins ``self.results`` (so a later
+        study can warm-start from it) and the report, as a sweep result does.
+        """
+        if not samples or not result_vars:
+            return None
+        import pandas as pd
+
+        from bencher.results.points_result import points_result
+
+        try:
+            res = points_result(
+                pd.DataFrame(samples),
+                input_names,
+                result_vars,
+                bench_name=self.bench_name,
+                title=title,
+            )
+        except (TypeError, ValueError) as e:
+            # The study is done and is still a good answer; only the sample table
+            # failed (e.g. an input a point cannot hold). Say so, do not lose the study.
+            logger.warning("optimize: could not keep the samples as a result: %s", e)
+            return None
+        res.bench_cfg.plot_callbacks = self.plot_callbacks or [BenchResult.to_auto_plots]
+        if plot and PLOTTING_INSTALLED:
+            self._append_to_report(res)
+        else:
+            self.report.record_result(res)
+        self.results.append(res)
+        self._optimize_sample_results.append(res)
+        return res
 
     @staticmethod
     def _split_optuna_and_agg_vars(
@@ -2208,8 +2326,39 @@ class Bench(BenchPlotServer):
         agg_vars: list[param.Parameter] | None = None,
         agg_callable: Callable | None = None,
         repeats: int = 1,
+        samples: list[dict] | None = None,
+        sample_names: Sequence[str] = (),
     ) -> Callable[[optuna.trial.Trial], Any]:
-        """Return an objective function compatible with ``study.optimize()``."""
+        """Return an objective function compatible with ``study.optimize()``.
+
+        When *samples* is a list, every evaluation appends one row to it: the job's
+        inputs and the values of *sample_names* that the worker returned. With the
+        sample cache on, a job the study already ran reads that sample back, so it
+        gives no second row.
+        """
+        import numpy as np
+
+        recorded: set[str] = set()
+
+        def run(trial: optuna.trial.Trial, job_args: dict, rep: int) -> dict:
+            result_dict = self._run_optuna_job(trial, job_args, rep, constant_inputs, tag)
+            if self.sample_cache.cache is not None:
+                key = self._build_cache_key({**job_args, "repeat": rep}, tag)
+                if key in recorded:
+                    return result_dict
+                recorded.add(key)
+            if samples is not None:
+                row = dict(job_args)
+                # A table column of a ResultBool holds 0 or 1, as a sweep stores it.
+                row.update(
+                    {
+                        n: float(v) if isinstance(v, bool | np.bool_) else v
+                        for n in sample_names
+                        for v in [result_dict.get(n)]
+                    }
+                )
+                samples.append(row)
+            return result_dict
 
         def objective(trial: optuna.trial.Trial) -> Any:
             kwargs = {iv.name: sweep_var_to_suggest(iv, trial) for iv in input_vars}
@@ -2219,15 +2368,13 @@ class Bench(BenchPlotServer):
             if agg_callable is not None:
                 agg_combos = list(product(*(v.values() for v in agg_vars))) if agg_vars else [()]
                 all_results = [
-                    self._run_optuna_job(
-                        trial, _agg_job_args(kwargs, agg_vars, combo), rep, constant_inputs, tag
-                    )
+                    run(trial, _agg_job_args(kwargs, agg_vars, combo), rep)
                     for combo in agg_combos
                     for rep in range(1, repeats + 1)
                 ]
                 output = [agg_callable([r[tn] for r in all_results]) for tn in target_names]
             else:
-                result_dict = self._run_optuna_job(trial, kwargs, 1, constant_inputs, tag)
+                result_dict = run(trial, kwargs, 1)
                 output = [result_dict[tn] for tn in target_names]
 
             return tuple(output) if len(output) > 1 else output[0]

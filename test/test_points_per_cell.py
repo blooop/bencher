@@ -1,0 +1,126 @@
+"""A points result gets both behaviours: only the shared points, and a verdict per point.
+
+The points stack makes regression detection and compare use only the points that
+every run (or both sides) measured. The per-cell stack checks each cell of the
+input grid as well as the grid mean. For a points sweep the cells are the points,
+so a move on one shared point must give a per-point verdict, and a point that only
+one run or side has must never give one.
+"""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+import xarray as xr
+
+import bencher as bn
+from bencher.regression import detect_regressions
+from bencher.report_export import compare_results
+from bencher.variables.results import OptDir, ResultFloat
+
+POINTS = [{"a": 0.1, "b": 0.2}, {"a": 0.3, "b": 0.4}, {"a": 0.5, "b": 0.6}, {"a": 0.7, "b": 0.8}]
+NEW = {"a": 0.9, "b": 0.9}
+
+
+def _label(p: dict) -> str:
+    return f"a={p['a']}, b={p['b']}"
+
+
+class Bumped(bn.ParametrizedSweep):
+    a = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    b = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    bump: dict = {}  # noqa: RUF012 - set by each test
+
+    def benchmark(self):
+        extra = Bumped.bump.get(self.a, 0.0)
+        self.cost = 1.0 + self.a + self.b + extra + 0.01 * random.gauss(0, 1)
+
+
+def _run(points, bump):
+    Bumped.bump = bump
+    bench = Bumped().to_bench(bn.BenchRunCfg(repeats=10, auto_plot=False))
+    return bench.plot_sweep("pts", input_vars=[bn.PointsSweep(points)], result_vars=["cost"])
+
+
+def test_compare_gives_a_verdict_to_the_shared_point_that_moved():
+    random.seed(11)
+    base = _run(POINTS, {})
+    cand = _run([*POINTS[:3], NEW], {0.3: 5.0})  # a=0.3 is 5 s slower; a=0.7 left out
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert metric["verdict"] == "regressed"
+    cells = {c["inputs"]["point"]: c["verdict"] for c in metric["cells"]}
+    assert cells[_label(POINTS[1])] == "regressed"
+    assert cells[_label(POINTS[0])] != "regressed"
+    assert cells[_label(POINTS[2])] != "regressed"
+    # The point only the baseline has gets no cell; the one only the candidate has is
+    # not judged, and both are listed as left out.
+    assert _label(POINTS[3]) not in cells
+    assert cells[_label(NEW)] == "not judged"
+    assert comparison["unpaired"]["points"] == {
+        "baseline_only": [_label(POINTS[3])],
+        "candidate_only": [_label(NEW)],
+    }
+
+
+def test_compare_ignores_a_large_value_on_a_point_only_the_candidate_has():
+    random.seed(12)
+    base = _run(POINTS[:3], {})
+    cand = _run([*POINTS[:3], NEW], {0.9: 50.0})
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert metric["verdict"] == "unchanged"
+    assert metric["cells_regressed"] == 0
+
+
+def _cost() -> ResultFloat:
+    rv = ResultFloat(units="s", direction=OptDir.minimize)
+    rv.name = "cost"
+    return rv
+
+
+class _Cfg:
+    result_vars = [_cost()]  # noqa: RUF012
+
+
+class _RunCfg:
+    regression_method = "percentage"
+    regression_percentage = 5.0
+    regression_mad = regression_delta = regression_absolute = None
+    regression_overrides = regression_min_history = None
+
+
+def _history(*, shift: float, new_value: float) -> xr.Dataset:
+    """Four runs of four points; the last run adds a fifth point and moves the second."""
+    rng = np.random.default_rng(0)
+    pts = [*POINTS, NEW]
+    values = np.full((4, len(pts), 5), np.nan)
+    values[:, :4, :] = 10.0 * (1.0 + 0.01 * rng.standard_normal((4, 4, 5)))
+    values[-1, 1, :] *= 1.0 + shift
+    values[-1, 4, :] = new_value
+    return xr.Dataset(
+        {"cost": (["over_time", "point", "repeat"], values)},
+        coords={
+            "over_time": np.arange(4),
+            "point": [_label(p) for p in pts],
+            "a": ("point", [p["a"] for p in pts]),
+            "b": ("point", [p["b"] for p in pts]),
+            "repeat": np.arange(5),
+        },
+    )
+
+
+@pytest.mark.parametrize("new_value", [10.0, 1000.0])
+def test_detection_flags_the_shared_point_and_never_the_new_one(new_value):
+    report = detect_regressions(_history(shift=0.3, new_value=new_value), _Cfg(), _RunCfg())
+    cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
+    assert cells == [{"point": _label(POINTS[1])}]
+
+
+def test_detection_of_a_new_point_alone_is_clean():
+    report = detect_regressions(_history(shift=0.0, new_value=1000.0), _Cfg(), _RunCfg())
+    assert not any(r.regressed for r in report.results)
