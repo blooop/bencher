@@ -97,12 +97,30 @@ def test_sample_cache_is_keyed_on_real_inputs():
         first.to_xarray()["cost"].sel(point=label).values.tolist()
         == second.to_xarray()["cost"].sel(point=label).values.tolist()
     )
-    # A grid sweep over the same real inputs reuses the entries of the points sweep.
+    # A grid of Python scalars over the same real inputs reuses the entries.
     TwoInputs.calls.clear()
     _cache_bench(tag).plot_sweep(
         "grid", input_vars=[bn.sweep("a", [0.1]), bn.sweep("b", [0.2])], result_vars=["cost"]
     )
     assert TwoInputs.calls == []
+
+
+def test_a_float_sweep_grid_does_not_share_cache_entries_with_a_points_sweep():
+    # The grid gives the worker np.float64 and the cache keys on str() of each input,
+    # so np.float64(0.5) and 0.5 are different keys. Sharing them would re-key every
+    # existing grid cache; change this test only as a deliberate decision.
+    tag = f"points-{uuid.uuid4().hex}"
+    TwoInputs.calls.clear()
+    _cache_bench(tag, clear_sample_cache=True, repeats=1).plot_sweep(
+        "grid", input_vars=[TwoInputs.param.a.with_samples(3)], result_vars=["cost"]
+    )
+    assert [c[0] for c in TwoInputs.calls] == [0.0, 0.5, 1.0]
+    assert type(TwoInputs.calls[1][0]) is np.float64
+    TwoInputs.calls.clear()
+    _cache_bench(tag, repeats=1).plot_sweep(
+        "pts", input_vars=[bn.PointsSweep([{"a": 0.5}])], result_vars=["cost"]
+    )
+    assert TwoInputs.calls == [(0.5, 0.0, "x")]
 
 
 def test_numpy_scalars_give_the_same_label_and_cache_key():
