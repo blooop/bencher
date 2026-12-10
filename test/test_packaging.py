@@ -39,7 +39,9 @@ TRANSITIVE_HEAVY = {"bokeh", "scipy", "tornado"}
 
 def _dist_name(requirement: str) -> str:
     """The distribution name of *requirement*, normalized as pip reads it."""
-    name = re.split(r"[\[<>=!~ ;]", requirement.strip(), maxsplit=1)[0]
+    # PEP 508: a name is letters, digits, "-", "_" and "."; anything else ends it.
+    match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement.strip())
+    name = match.group() if match else ""
     # PEP 503: pip treats runs of "-", "_" and "." as one "-", case ignored.
     return re.sub(r"[-_.]+", "-", name).lower()
 
@@ -99,7 +101,16 @@ def test_docs_requirements_repeat_no_extra() -> None:
 
 
 @pytest.mark.parametrize(
-    "spelling", ["rerun_sdk>=0.33,<0.45", "Rerun.SDK", "rerun-sdk", "  rerun-sdk>=0.33"]
+    "spelling",
+    [
+        "rerun_sdk>=0.33,<0.45",
+        "Rerun.SDK",
+        "rerun-sdk",
+        "  rerun-sdk>=0.33",
+        "rerun-sdk\t>=0.33",
+        "rerun-sdk(>=0.33)",
+        "rerun-sdk@ https://example.invalid/rerun_sdk.whl",
+    ],
 )
 def test_a_repeated_pin_is_caught_in_any_pip_spelling(spelling: str) -> None:
     """pip reads ``rerun_sdk`` and ``Rerun.SDK`` as ``rerun-sdk`` (PEP 503), so the check must too."""
