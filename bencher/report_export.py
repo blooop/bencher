@@ -56,7 +56,7 @@ from bencher.regression import (
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 # Re-exported: these lived here before bencher.verdict split them out.
-from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
+from bencher.verdict import CHANGED_SIZE_NOT_CLEAR, _cell_label, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
@@ -219,7 +219,7 @@ def _precision_line(variable: str, precision: dict, units: str | None = None) ->
     if precision["median_ci_half_width_percent"] is not None:
         typical += f" or ±{_sig(precision['median_ci_half_width_percent'], 2)}%"
         worst_text += f" or ±{_sig(worst['ci_half_width_percent'], 2)}%"
-    where = ", ".join(f"{k}={v}" for k, v in worst["inputs"].items())
+    where = _cell_label(worst["inputs"])
     # The half-width is the bound of the interval: a true change of that size clears
     # it about half the time, and a change of twice that size almost every time.
     line = (

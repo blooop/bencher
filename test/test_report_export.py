@@ -535,3 +535,13 @@ def test_precision_line_keeps_one_unit_form():
         assert re.search(r"median cell a change under about ±[\d.]+ ms", line), line
         assert "plan for about twice that" in line, line
     assert re.search(r"±[\d.]+ ms or ±[\d.]+%", many), many
+
+
+def test_precision_line_writes_the_worst_cell_like_every_cell_label():
+    from bencher.verdict import _cell_label
+
+    precision = _metric_precision(_cells([[9.0, 10.0, 11.0], [1.0, 5.0, 9.0]]))
+    assert precision["worst_cell"]["inputs"] == {"x": 1.0}
+    line = _precision_line("y", precision)
+    assert f"at {_cell_label({'x': 1.0})};" in line, line
+    assert "at x=1;" in line, line
