@@ -16,13 +16,13 @@ bencher result holds, and analyse it with pandas, xarray or plain Python:
 
 ```python
 import bencher as bn
-res = bn.load_result("candidate.pkl")    # or the return value of bench.plot_sweep(...)
+res = bn.load_result("bencher-ab/candidate.pkl")  # or the return value of bench.plot_sweep(...)
 ds = res.to_xarray()                     # xr.Dataset: one dim per input, plus "repeat"
 ds["cost"].mean("repeat").to_dataframe()
 ```
 
 `bn.save_result(res, "run.pkl")` writes a result; `bencher ab` writes `base.pkl` and
-`candidate.pkl` for you.
+`candidate.pkl` into its `--out` directory (default `./bencher-ab/`) for you.
 
 When a custom analysis is asked for a second time, move it into a bencher benchmark.
 
@@ -36,7 +36,9 @@ For other shapes:
   `best_value`). It needs `pip install "holobench[full]"` and a result variable with
   `direction=bn.OptDir.minimize` or `maximize`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
-  runs until the evidence decides and returns `PASS`, `FLAKY` or `INCONCLUSIVE`.
+  runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
+  `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
+  got there.
 - Bisection over commits, per-step logs and trajectories: use `git bisect`, a logger or a
   trajectory tool. Record only the per-run summary (a final error, a success flag) as a
   bencher result variable.
@@ -46,8 +48,8 @@ For other shapes:
 Read text, not the HTML report. These work on the light install (`pip install holobench`):
 
 - `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
-  working tree, and writes `evidence.md` and `comparison.json`. The first line of
-  `evidence.md` is the verdict:
+  working tree, and writes `evidence.md` and `comparison.json` into `--out` (default
+  `./bencher-ab/`). The first line of `bencher-ab/evidence.md` is the verdict:
   ``**bencher A/B:** 0 improved, 1 regressed (1 of 20 cells), 0 unchanged, margin ±10% — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
@@ -59,11 +61,11 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   counts as unchanged. Set the margin to the smallest change that matters to you.
 - A claim on a result variable states what must be true, judged on the worst sample:
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
-  `` `cost` `< 5`: candidate holds (worst 2.495 at size=3, repeat=4) ``.
+  `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
 - `bn.result_to_json(res, "result.json")` writes the metrics, claims and regressions of
-  one run. With `include_series=True` it writes the `*.summary.json` that the scorecard
-  (`bencher.scorecard.generate_scorecard`) renders into a health page for people; read
-  the JSON yourself.
+  one run; read the JSON yourself. For the health page that people read, write it with
+  `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`; the scorecard
+  (`bencher.scorecard.generate_scorecard(reports_dir)`) finds a summary only at that path.
 
 ## Rules for every benchmark
 
@@ -75,7 +77,7 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - Regression detection checks the mean over the grid and each cell of the grid. A cell
   counts only when its move also clears the noise at a 5% false-alarm rate for the whole
   grid, so give each cell 3 or more repeats. A cell with one sample on each side is not
-  judged, and the summary says so. The summary names a regressed cell:
+  judged; the grid-mean result's `details` gives the count. The summary names a regressed cell:
   `cost @ obj=mug, speed=2.0: +14.72% change (baseline=12.01, current=13.78, method=percentage, threshold=±10%)`.
   With `regression_fail=True`, one regressed cell fails the run.
 

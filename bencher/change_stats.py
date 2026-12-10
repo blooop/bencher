@@ -139,7 +139,7 @@ def _t_central_mass(theta: float, df: int) -> float:
 def _t_quantile(p: float, df: float) -> float:
     """The *p* quantile (``p > 0.5``) of Student's t, with *df* rounded down.
 
-    Numpy and the standard library only, so it works on a light install. Rounding
+    The standard library only, so it works on a light install. Rounding
     *df* down widens the interval, which errs on the side of fewer alarms.
     """
     df = max(1, int(df))

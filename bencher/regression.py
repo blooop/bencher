@@ -21,6 +21,7 @@ from bencher.change_stats import _CELL_ALPHA, MIN_SAMPLES, _mean_interval, _welc
 from bencher.history import BIRTH_ATTR
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
+from bencher.verdict import cell_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -357,7 +358,7 @@ def _result_label(r: RegressionResult) -> str:
     """The variable, and its cell when it has one: ``cost @ object=mug, speed=1.0``."""
     if r.cell is None:
         return r.variable
-    return f"{r.variable} @ " + ", ".join(f"{k}={v}" for k, v in r.cell.items())
+    return f"{r.variable} @ {cell_label(r.cell)}"
 
 
 def _format_summary_line(r: RegressionResult) -> str:
@@ -1643,9 +1644,12 @@ def _check_cells(
                 time_means = np.nanmean(hist_runs, axis=1)
         else:
             time_means = None
+        unjudged_firing = False
         for check_method, threshold in checks.items():
             with_history = check_method not in _HISTORY_FREE_METHODS
             if with_history and time_means is None:
+                continue
+            if check_method == "absolute" and direction == OptDir.none:
                 continue
             result = _run_check(
                 check_method,
@@ -1664,6 +1668,7 @@ def _check_cells(
                 check_method, current, historical, threshold, direction, alpha
             )
             if not clear:
+                unjudged_firing |= note.startswith("not judged")
                 continue
             key = index[i] if isinstance(index[i], tuple) else (index[i],)
             result.cell = {d: _coord_value(v) for d, v in zip(input_dims, key, strict=True)}
@@ -1678,6 +1683,7 @@ def _check_cells(
                 hist_x_flat=None,
             )
             out.append(result)
+        not_judged += unjudged_firing
     return out, not_judged
 
 
@@ -1879,7 +1885,6 @@ def detect_regressions(
             young=history_points < min_history,
         )
         if not_judged:
-            # Too few samples to tell a move from noise: say so, never guess.
             for r in report.results:
                 if r.variable == var_name and r.cell is None:
                     r.details = f"{r.details}; {not_judged} cell(s) not judged: too few samples"

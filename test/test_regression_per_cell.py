@@ -140,6 +140,18 @@ def test_one_sample_now_uses_the_spread_of_the_history():
     assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
 
 
+def test_an_absolute_breach_on_a_cell_with_one_sample_is_counted_as_not_judged():
+    # The percentage check can be judged from the history spread, the absolute check
+    # cannot (one current sample). A cell over the limit must not vanish without a note.
+    ds = _grid(n_times=6, repeats=1, sigma=0.02, shift=0.30)
+    overrides = {"cost": {"absolute": 14.0, "percentage": 50.0}}
+    report = _detect(ds, regression_overrides=overrides)
+    pooled = [r for r in report.results if r.cell is None]
+    assert pooled
+    assert not [r for r in report.results if r.cell is not None]
+    assert all("1 cell(s) not judged: too few samples" in r.details for r in pooled)
+
+
 @pytest.mark.parametrize(
     ("method", "thresholds"),
     [
@@ -158,6 +170,15 @@ def test_every_method_checks_each_cell(method, thresholds):
 def test_an_improvement_in_one_cell_is_not_a_regression():
     report = _detect(_grid(shift=-0.30))
     assert not report.has_regressions
+
+
+def test_absolute_with_no_direction_warns_once_per_variable(caplog):
+    with caplog.at_level("WARNING", logger="bencher.regression"):
+        detect_regressions(
+            _grid(), _Cfg([_cost(OptDir.none)]), _RunCfg("absolute", regression_absolute=100.0)
+        )
+    warned = [r for r in caplog.records if "OptDir.none has no direction" in r.getMessage()]
+    assert len(warned) == 1
 
 
 def test_a_sweep_with_no_input_gives_the_same_report_as_before():
@@ -245,7 +266,9 @@ def test_regression_fail_raises_for_one_cell():
 
 def test_a_result_built_by_hand_has_no_cell():
     r = RegressionResult("v", "percentage", False, 1.0, 1.0, 0.0, 10.0, "minimize", "")
-    assert r.cell is None
+    assert "cell" not in r.to_dict()
+    r.cell = {"obj": "mug", "speed": 2.0}
+    assert r.to_dict()["cell"] == {"obj": "mug", "speed": 2.0}
 
 
 # --- compare: a regressed cell does not add a second metric (F2 uses the cells) --
@@ -275,3 +298,65 @@ def _ab(shift: float):
 def test_compare_keeps_one_metric_per_variable_when_a_cell_regresses():
     cmp = bn.compare_results(_ab(0.0), _ab(1.0))
     assert [m["variable"] for m in cmp["metrics"]] == ["cost"]
+
+
+# --- direction, young baseline, report subtitle, one-sided noise estimate ------
+
+
+def test_maximize_reports_a_drop_in_one_cell():
+    def detect(shift):
+        return detect_regressions(
+            _grid(shift=shift), _Cfg([_cost(OptDir.maximize)]), _RunCfg("percentage")
+        )
+
+    assert [r.cell for r in detect(-0.30).results if r.cell] == [{"obj": "mug", "speed": 2.0}]
+    assert [r.cell for r in detect(0.30).results if r.cell] == []
+
+
+@pytest.mark.parametrize("shift", [0.30, -0.30])
+def test_direction_none_reports_a_move_either_way_in_one_cell(shift):
+    report = detect_regressions(
+        _grid(shift=shift), _Cfg([_cost(OptDir.none)]), _RunCfg("percentage")
+    )
+    assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
+
+
+def test_a_cell_on_a_young_baseline_notifies_and_does_not_block():
+    run_cfg = _RunCfg("percentage")
+    run_cfg.regression_min_history = 5
+    report = detect_regressions(_grid(n_times=3, shift=0.30), _Cfg([_cost()]), run_cfg)
+    cells = [r for r in report.results if r.cell is not None]
+    assert [r.cell for r in cells] == [{"obj": "mug", "speed": 2.0}]
+    assert cells[0].young_baseline is True
+    assert report.has_regressions
+    assert not report.has_blocking_regressions
+    rows = [line for line in report.to_markdown().splitlines() if "speed=2" in line]
+    assert len(rows) == 1
+    assert "†" in rows[0]
+
+
+def test_the_report_subtitle_counts_metrics_not_cell_records():
+    # 20 cells, one regressed: one pooled record and one cell record for one metric.
+    from types import SimpleNamespace
+
+    from bencher.results.bench_result import BenchResult
+
+    report = _detect(_grid(shift=0.30))
+    assert len(report.results) == 2
+    stub = SimpleNamespace(regression_report=report, regression_overlay_vars=list)
+    section = BenchResult._regression_section(stub)
+    assert "1 of 1 metric(s) regressed" in section[0].object
+
+
+def test_one_sample_before_uses_the_spread_of_the_current_samples():
+    from bencher.change_stats import _welch_interval
+
+    before = np.array([10.0])
+    after = np.array([11.0, 12.0, 13.0])  # mean 12, sample variance 1
+    interval = _welch_interval(before, after, 0.05)
+    assert interval is not None
+    diff, low, high = interval
+    half = _t_quantile(0.975, 2) * np.sqrt(1.0 * (1.0 / 3 + 1.0))  # df = 3 - 1
+    assert diff == pytest.approx(2.0)
+    assert (low, high) == pytest.approx((2.0 - half, 2.0 + half))
+    assert half == pytest.approx(4.303 * np.sqrt(4.0 / 3.0), rel=1e-3)

@@ -23,6 +23,11 @@ _MINIMIZE = "minimize"
 _MAXIMIZE = "maximize"
 
 
+def cell_label(cell: Mapping[str, object]) -> str:
+    """An input cell as text: ``object=mug, speed=1.0``."""
+    return ", ".join(f"{k}={v}" for k, v in cell.items())
+
+
 def _finite_value(value: object) -> float | None:
     """Coerce *value* to a finite float, or None for anything that isn't one.
 

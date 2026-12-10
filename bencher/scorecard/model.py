@@ -12,7 +12,7 @@ import math
 from typing import TYPE_CHECKING
 
 from bencher.sparkline import sparkline_svg
-from bencher.verdict import _verdict as _core_verdict
+from bencher.verdict import _verdict as _core_verdict, cell_label
 
 if TYPE_CHECKING:
     from bencher.scorecard.config import ScorecardConfig
@@ -192,6 +192,8 @@ def build_cell(
         # Gated: use bencher's threshold-aware verdict + reported baseline/delta.
         change_str = fmt_change(reg.get("change_percent"))
         baseline_str = labelled(reg.get("baseline_value"))
+        if reg.get("cell"):
+            change_str = f"{change_str} @ {cell_label(reg['cell'])}"
     else:
         # No regression gate (or <2 over-time events yet): still surface the
         # trend. Show a neutral latest-vs-previous delta from the series itself;
@@ -207,7 +209,7 @@ def build_cell(
     has_distribution = mean_val is not None and math.isfinite(mean_val)
     mean_str = display(mean_val) if has_distribution else ""
     std_str = display(std_val) if has_distribution else ""
-    tooltip_parts = [var]
+    tooltip_parts = [f"{var} @ {cell_label(reg['cell'])}" if reg and reg.get("cell") else var]
     if metric.get("source_variable"):
         tooltip_parts.append(f"variable: {metric['source_variable']}")
     if has_distribution:
