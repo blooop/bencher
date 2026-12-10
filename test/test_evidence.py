@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import re
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -425,3 +426,202 @@ def test_compare_warns_about_each_unpaired_metric_and_exits_as_before(unpaired, 
     peak = next(c for c in claims if c["variable"] == "peak_decel")
     assert peak["candidate"]["holds"] is False
     assert peak["baseline"] is None
+
+
+# --- the verdict reads each cell, not only the grid mean ---------------------------
+
+
+class Grasp(bn.ParametrizedSweep):
+    obj = bn.StringSweep(["mug", "box", "can", "cup", "pen"])
+    speed = bn.FloatSweep(default=1.0, bounds=(0.5, 2.0), samples=4)
+    shift = bn.FloatSweep(default=0.0)
+    seed = bn.IntSweep(default=0, bounds=(0, 10))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    _rng = None
+
+    def benchmark(self):
+        if Grasp._rng is None:
+            Grasp._rng = np.random.default_rng(self.seed)
+        base = 10.0 + self.speed
+        if self.obj == "mug" and self.speed == 2.0:
+            base *= 1.0 + self.shift
+        self.cost = base * (1.0 + 0.02 * Grasp._rng.standard_normal())
+
+
+def _collect_grasp(shift, seed, repeats=20):
+    Grasp._rng = None
+    bench = bn.Bench(f"grasp_cells_{seed}", Grasp())
+    res = bench.collect(
+        input_vars=["obj", "speed"],
+        result_vars=["cost"],
+        const_vars=[("shift", shift), ("seed", seed)],
+        run_cfg=bn.BenchRunCfg(repeats=repeats),
+    )
+    bench.close()
+    return res
+
+
+def test_one_cell_regression_changes_the_verdict():
+    # One cell of 20 is 15% slower: the grid mean moves by under 1%.
+    base, cand = _collect_grasp(0.0, 1), _collect_grasp(0.15, 2)
+    comparison = bn.compare_results(base, cand)
+    assert comparison["summary"]["regressed"] == 1
+    metric = comparison["metrics"][0]
+    assert (metric["verdict"], metric["regressed"]) == ("regressed", True)
+    assert (metric["cells_total"], metric["cells_regressed"]) == (20, 1)
+    assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [
+        {"obj": "mug", "speed": 2.0}
+    ]
+    markdown = bn.evidence_markdown(base, cand, comparison=comparison)
+    first = markdown.splitlines()[0]
+    assert "0 improved, 1 regressed (1 of 20 cells), 0 unchanged, margin ±10%" in first
+    worst = next(line for line in markdown.splitlines() if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=mug, speed=2 +15.")
+    assert "99.75% CI [" in worst
+    assert "n=20/20 → regressed" in worst
+    json.dumps(comparison)  # the cells stay JSON
+
+
+def test_no_cell_change_keeps_the_counts():
+    comparison = bn.compare_results(_collect_grasp(0.0, 1), _collect_grasp(0.0, 2))
+    assert comparison["summary"] == {"improved": 0, "regressed": 0, "unchanged": 1}
+    assert comparison["metrics"][0]["cells_regressed"] == 0
+
+
+def test_one_repeat_leaves_every_cell_not_judged():
+    base, cand = _collect_grasp(0.0, 1, 1), _collect_grasp(0.15, 2, 1)
+    comparison = bn.compare_results(base, cand)
+    metric = comparison["metrics"][0]
+    assert (metric["verdict"], metric["cells_not_judged"]) == ("unchanged", 20)
+    markdown = bn.evidence_markdown(base, cand, comparison=comparison)
+    assert "20 cells not judged" in markdown.splitlines()[0]
+    assert "cells: 20 not judged (too few samples for a CI)" in markdown
+
+
+class Table(bn.ParametrizedSweep):
+    """Each cell's samples come from ``VALUES[(side, obj)]``, one per repeat, in order."""
+
+    obj = bn.StringSweep(["a", "b", "c", "d"])
+    side = bn.IntSweep(default=0, bounds=(0, 1))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    VALUES: ClassVar[dict] = {}
+    _next: ClassVar[dict] = {}
+
+    def benchmark(self):
+        key = (self.side, self.obj)
+        i = Table._next.get(key, 0)
+        Table._next[key] = i + 1
+        self.cost = Table.VALUES.get(key, [10.0, 10.1, 9.9])[i]
+
+
+def _table_evidence(values: dict, tag: str) -> list[str]:
+    Table.VALUES, Table._next = values, {}
+    sides = []
+    for side in (0, 1):
+        bench = bn.Bench(f"table_{tag}_{side}", Table())
+        sides.append(
+            bench.collect(
+                input_vars=["obj"],
+                result_vars=["cost"],
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    return bn.evidence_markdown(*sides).splitlines()
+
+
+def test_the_worst_cell_line_names_a_regressed_cell_with_a_zero_baseline():
+    lines = _table_evidence({(0, "a"): [0.0, 0.0, 0.0], (1, "a"): [5.0, 5.1, 4.9]}, "zero")
+    assert "1 regressed (1 of 4 cells)" in lines[0]
+    worst = next(line for line in lines if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=a ")
+    assert "→ regressed (1 of 4 cells regressed)" in worst
+
+
+def test_the_worst_cell_line_prefers_a_regressed_cell_to_a_bigger_noisy_move():
+    # a: +80% but too noisy to judge; b: +15% and clear of the noise.
+    values = {(1, "a"): [10.0, 30.0, 14.0], (1, "b"): [11.5, 11.6, 11.4]}
+    lines = _table_evidence(values, "noisy")
+    assert "1 regressed (1 of 4 cells)" in lines[0]
+    worst = next(line for line in lines if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=b +15.0%")
+    assert "→ regressed (1 of 4 cells regressed)" in worst
+
+
+class Pair(bn.ParametrizedSweep):
+    """Two metrics on a 4-cell grid; ``cost`` samples come from ``VALUES[(side, obj)]``."""
+
+    obj = bn.StringSweep(["a", "b", "c", "d"])
+    mode = bn.StringSweep(["fast"])
+    side = bn.IntSweep(default=0, bounds=(0, 1))
+    cost = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+    wait = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    VALUES: ClassVar[dict] = {}
+    _next: ClassVar[dict] = {}
+
+    def benchmark(self):
+        key = (self.side, self.obj)
+        i = Pair._next.get(key, 0)
+        Pair._next[key] = i + 1
+        steady = [10.0, 10.1, 9.9]
+        self.cost = Pair.VALUES.get(key, steady)[i]
+        self.wait = steady[i]
+
+
+def _pair_sides(values: dict, tag: str, inputs=(["obj"], ["obj"]), metrics=("cost", "wait")):
+    Pair.VALUES, Pair._next = values, {}
+    sides = []
+    for side in (0, 1):
+        Pair._next = {}
+        bench = bn.Bench(f"pair_{tag}_{side}", Pair())
+        sides.append(
+            bench.collect(
+                input_vars=inputs[side],
+                result_vars=list(metrics),
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    return sides
+
+
+_B_UP = {(1, "b"): [11.5, 11.6, 11.4]}
+
+
+def test_the_first_line_counts_cells_per_metric_when_two_metrics_share_a_grid():
+    # One of 4 cells regressed in cost; wait is steady. 4 cells, 2 metrics.
+    lines = bn.evidence_markdown(*_pair_sides(_B_UP, "two")).splitlines()
+    assert "1 regressed (1 of 8 cell results)" in lines[0]
+
+
+def test_the_first_line_says_cells_for_one_metric():
+    lines = bn.evidence_markdown(*_pair_sides(_B_UP, "one", metrics=("cost",))).splitlines()
+    assert "1 regressed (1 of 4 cells)" in lines[0]
+
+
+def test_a_cell_only_the_candidate_holds_is_listed_as_not_judged():
+    obj = Pair.param.obj
+    inputs = ([obj.with_sample_values(["a", "b", "c"])], [obj])
+    base, cand = _pair_sides(_B_UP, "cand_only", inputs=inputs, metrics=("cost",))
+    metric = bn.compare_results(base, cand)["metrics"][0]
+    assert [c["inputs"]["obj"] for c in metric["cells"]] == ["a", "b", "c", "d"]
+    only = metric["cells"][3]
+    assert (only["n_baseline"], only["verdict"]) == (0, "not judged")
+    assert (metric["cells_total"], metric["cells_not_judged"]) == (4, 1)
+    # m counts the 4 cells with a candidate sample, and each cell's interval uses it.
+    assert [c["ci_level"] for c in metric["cells"]] == pytest.approx([1 - 0.05 / 4] * 4)
+    assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [{"obj": "b"}]
+
+
+def test_a_size_one_input_on_one_side_keeps_the_regressed_cell():
+    inputs = (["obj", "mode"], ["obj"])
+    base, cand = _pair_sides(_B_UP, "size1", inputs=inputs, metrics=("cost",))
+    metric = bn.compare_results(base, cand)["metrics"][0]
+    assert metric["verdict"] == "regressed"
+    assert metric["cells_regressed"] == 1
+    assert [c["inputs"] for c in metric["cells"] if c["verdict"] == "regressed"] == [{"obj": "b"}]
