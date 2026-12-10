@@ -60,3 +60,46 @@ autoapi_ignore = ["*example_*", "*example*", "*experimental*"]
 # section as :ivar: fields on the class, not as a second ".. attribute::" entry, so the
 # same attribute is not described twice on one page.
 napoleon_use_ivar = True
+
+
+def _anchor_ivar_fields(app, domain, objtype, contentnode):
+    """Give each ``:ivar:`` of a class an attribute anchor and an index entry.
+
+    With ``napoleon_use_ivar`` a docstring "Attributes:" entry is a field, not an object,
+    so an attribute that only the docstring names has no ``id`` and no general-index
+    entry. This adds both, and registers the name with the Python domain so ``:py:attr:``
+    resolves. A name that autoapi already documents as a real attribute is skipped, so
+    no duplicate object description comes back.
+    """
+    if domain != "py" or objtype not in ("class", "exception"):
+        return
+    from docutils import nodes
+    from sphinx import addnodes
+
+    signature = contentnode.parent[0]
+    class_name = signature.get("fullname")
+    module = signature.get("module")
+    if not class_name:
+        return
+    class_path = f"{module}.{class_name}" if module else class_name
+    py = app.env.get_domain("py")
+    for field in contentnode.findall(nodes.field):
+        words = field[0].astext().split()
+        if words[:1] not in (["ivar"], ["var"], ["cvar"]) or len(words) == 1:
+            continue
+        full_name = f"{class_path}.{words[-1]}"
+        if full_name in py.objects:
+            continue
+        py.note_object(full_name, "attribute", full_name, location=field)
+        index = addnodes.index(
+            entries=[("single", f"{words[-1]} ({class_path} attribute)", full_name, "", None)]
+        )
+        target = nodes.inline("", "", ids=[full_name])
+        body = field[1]
+        first = body[0] if len(body) and isinstance(body[0], nodes.paragraph) else body
+        first.insert(0, target)
+        first.insert(0, index)
+
+
+def setup(app):
+    app.connect("object-description-transform", _anchor_ivar_fields)
