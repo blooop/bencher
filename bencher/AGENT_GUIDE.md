@@ -52,9 +52,10 @@ For other shapes:
   Choose the points with your own tools, then run them through a points sweep to keep
   repeats, cache and history. Plots show one bar per point; for a custom plot read
   `res.to_xarray()`. With `over_time=True`, keep the same points list for each run. A
-  point that a run does not measure is empty in that run. Regression detection uses
-  only the points that every run measured, and `bencher compare` only the points that
-  both sides measured; it lists the others in `unpaired.points`.
+  point that a run does not measure is empty in that run. Regression detection judges
+  each point on the runs that measured it, and `bencher compare` uses only the points
+  that both sides measured; it lists the others in `unpaired.points`. No shared point,
+  or a grid on one side, gives "not comparable": sweep both sides the same way.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
   `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it

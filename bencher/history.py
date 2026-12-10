@@ -328,6 +328,19 @@ def _points_dims(ds: xr.Dataset) -> set[tuple[Hashable, frozenset[Hashable]]]:
     return {(dim, frozenset(names)) for dim, names in by_dim.items()}
 
 
+def grid_against_points(a: xr.Dataset, b: xr.Dataset) -> bool:
+    """True when one side swept a points list and the other swept the same inputs as a grid.
+
+    A grid holds each input as a dim; a points list holds them as coords along one
+    dim. The two cannot be stacked on one axis, so they cannot be compared cell by cell.
+    """
+    a_points, b_points = _points_dims(a), _points_dims(b)
+    if a_points == b_points:
+        return False
+    inputs_on_points = {n for _, names in a_points ^ b_points for n in names}
+    return bool(inputs_on_points & (set(a.dims) | set(b.dims)))
+
+
 def _is_nan(value: Any) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
