@@ -10,7 +10,7 @@ import time
 from contextlib import AbstractContextManager, suppress
 from typing import TYPE_CHECKING, Any
 
-from bencher.bench_cfg import BenchCfg, BenchRunCfg, ShowMode, normalize_show
+from bencher.bench_cfg import BenchRunCfg, ShowMode, normalize_show
 from bencher.launch_env import show_disabled_by_env
 from bencher.optional_deps import PLOTTING_INSTALLED
 from bencher.results.render_failure import report_render_failure
@@ -92,7 +92,7 @@ def run(
     report_directory: str | None = None,
     publication: PublicationTarget | None = None,
     **kwargs: Any,
-) -> list[BenchCfg]:
+) -> list[Bench]:
     """Run a benchmark target with sensible defaults.
 
     ``report_directory`` opts into complete execution export below that root;
@@ -160,7 +160,8 @@ def run(
         **kwargs: Deprecated ``level`` and ``cache_results`` aliases.
 
     Returns:
-        list[BenchCfg]: A list of benchmark configuration objects with results.
+        list[Bench]: The Bench of each benchmark that ran; ``bench.results`` holds its
+        results.
     """
     from bencher.bench_runner import (
         BenchRunner,
