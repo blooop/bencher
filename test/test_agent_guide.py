@@ -1,7 +1,12 @@
 """The agent guide: `bencher guide` prints it, `bencher --help` points at it."""
 
+import importlib.util
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,10 +21,22 @@ def test_guide_prints_the_packaged_file(capsys):
     assert capsys.readouterr().out == GUIDE.read_text(encoding="utf-8")
 
 
+def test_guide_writes_utf8_to_a_non_utf8_stdout():
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    proc = subprocess.run(
+        [sys.executable, "-m", "bencher.render", "guide"],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert proc.stdout.decode("utf-8") == GUIDE.read_text(encoding="utf-8")
+
+
 def test_help_points_at_guide(capsys):
     with pytest.raises(SystemExit):
         render_main(["--help"])
-    assert "bencher guide" in capsys.readouterr().out
+    assert "bencher guide" in " ".join(capsys.readouterr().out.split())
 
 
 def test_module_docstring_points_at_guide():
@@ -30,3 +47,51 @@ def test_every_bn_name_in_guide_exists():
     names = set(re.findall(r"\bbn\.(\w+)", agent_guide()))
     assert names, "the guide names no bn.* API"
     assert [n for n in sorted(names) if not hasattr(bn, n)] == []
+
+
+def _load_docs_conf():
+    path = Path(__file__).parent.parent / "docs" / "conf.py"
+    spec = importlib.util.spec_from_file_location("bencher_docs_conf", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("exception", "fmt", "written"),
+    [(None, "html", True), (RuntimeError(), "html", False), (None, "latex", False)],
+)
+def test_docs_hook_writes_llms_txt_only_on_html_success(tmp_path, exception, fmt, written):
+    app = SimpleNamespace(builder=SimpleNamespace(format=fmt), outdir=tmp_path)
+    _load_docs_conf()._write_llms_txt(app, exception)
+    out = tmp_path / "llms.txt"
+    assert out.exists() == written
+    if written:
+        assert out.read_bytes() == GUIDE.read_bytes()
+
+
+class _Sized(bn.ParametrizedSweep):
+    size = bn.IntSweep(default=1, bounds=(1, 3))
+    cost = bn.ResultFloat(units="s", claim="< 5")
+    offset = 0.0
+
+    def benchmark(self):
+        self.cost = self.size * 0.5 + self.offset
+
+
+def _sized_result(offset: float):
+    _Sized.offset = offset
+    bench = _Sized().to_bench(bn.BenchRunCfg(cache_samples=False, repeats=5))
+    return bench.plot_sweep("sized", input_vars=["size"], result_vars=["cost"])
+
+
+def test_guide_claim_line_is_one_that_compare_writes(tmp_path):
+    from bencher.evidence import write_evidence
+
+    quoted = re.search(r"evidence then has a line such as\s+`` (.+?) ``", agent_guide(), re.DOTALL)
+    assert quoted, "the guide quotes no claim line"
+    pattern = re.sub(r"\\?\d+(\\\.\d+)?", r"\\d+(?:\\.\\d+)?", re.escape(quoted.group(1)))
+    md = tmp_path / "evidence.md"
+    write_evidence(_sized_result(0.0), _sized_result(0.1), markdown_path=md)
+    lines = [line.removeprefix("- ") for line in md.read_text(encoding="utf-8").splitlines()]
+    assert any(re.fullmatch(pattern, line) for line in lines), (pattern, lines)
