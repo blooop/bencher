@@ -136,9 +136,12 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 - With `over_time=True`, a run with a changed points list joins the same history. A point
   that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
   one value per point. Keep the same list for each run to get a full history.
-- Regression detection uses only the points that every run measured, so a changed list is
-  not a regression by itself. `bencher compare` (`compare_results`) uses only the points
-  that both sides measured, and lists the others in `unpaired.points`.
+- Regression detection takes the mean over only the points that every run measured, so a
+  changed list is not a regression by itself; it judges each point on the runs that
+  measured that point. `bencher compare` (`compare_results`) uses only the points that
+  both sides measured, and lists the others in `unpaired.points`. With no shared point,
+  or a points list on one side and a grid on the other, each metric is "not comparable"
+  and its `reason` says why: sweep both sides the same way.
 
 ## The Subsampling Divisions System
 
