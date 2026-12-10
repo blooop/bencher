@@ -34,13 +34,18 @@ import numpy as np
 from bencher.change_stats import (
     _NOT_JUDGED,
     IMPROVED,
+    NOT_COMPARABLE,
     REGRESSED,
     _cell_changes,
     change_between,
     not_comparable,
 )
 from bencher.claims import evaluate_claim, outcome_to_dict
-from bencher.history import _concat_keep_dim_coords, points_only_one_side_holds
+from bencher.history import (
+    _concat_keep_dim_coords,
+    keep_shared_points,
+    points_only_one_side_holds,
+)
 from bencher.regression import (
     _finite_or_none,
     detect_regressions,
@@ -278,6 +283,36 @@ def _change(
     return change_between(base_ds[reg.variable], cand_ds[reg.variable], reg.direction, margin)
 
 
+NO_SHARED_POINT = "no shared point"
+
+
+def _margin_of_run(run_cfg: BenchRunCfg) -> float:
+    return float(run_cfg.regression_percentage)
+
+
+def _not_comparable_metric(rv: Any, reason: str, margin: float) -> dict:
+    """A metric with no verdict, because the sides share nothing to compare."""
+    direction = getattr(rv, "direction", OptDir.none)
+    return {
+        "variable": rv.name,
+        "baseline_value": None,
+        "current_value": None,
+        "change_percent": None,
+        "direction": getattr(direction, "value", str(direction)),
+        "method": None,
+        "regressed": False,
+        "verdict": NOT_COMPARABLE,
+        "reason": reason,
+        "change": not_comparable(reason, margin),
+        "cells": [],
+        "cells_total": 0,
+        "cells_regressed": 0,
+        "cells_improved": 0,
+        "cells_size_unclear": 0,
+        "cells_not_judged": 0,
+    }
+
+
 def compare_results(
     baseline: BenchResult, candidate: BenchResult, *, run_cfg: BenchRunCfg | None = None
 ) -> dict:
@@ -377,11 +412,16 @@ def compare_results(
 
     base_ds = _snapshot_ds(baseline)
     cand_ds = _snapshot_ds(candidate)
+    names = [rv.name for rv in shared]
+    left_out = points_only_one_side_holds(base_ds, cand_ds, names)
+    # One filter for detection, the cells and the change record: only the points that
+    # both sides measured, so the count behind the family-wise level, the cells
+    # judged and the intervals shown agree. Claims still see every point.
+    base_pts, cand_pts, no_shared_point = keep_shared_points(base_ds, cand_ds, names)
     # Keep each point's input coords one-dimensional, so the detector sees the
-    # points dims and compares only the points that both sides measured.
-    combined = _concat_keep_dim_coords(base_ds, cand_ds)
+    # points dims.
+    combined = _concat_keep_dim_coords(base_pts, cand_pts)
     combined = combined.assign_coords(over_time=["baseline", "candidate"])
-    left_out = points_only_one_side_holds(base_ds, cand_ds, [rv.name for rv in shared])
 
     # detect_regressions only inspects bench_cfg.result_vars; reuse candidate's.
     report = detect_regressions(combined, candidate.bench_cfg, run_cfg)
@@ -418,8 +458,8 @@ def compare_results(
             continue
         cells = _cells(
             r,
-            base_ds,
-            cand_ds,
+            base_pts,
+            cand_pts,
             run_cfg,
             regressed_cells.get(r.variable, []),
             unclear_cells.get(r.variable, []),
@@ -442,7 +482,7 @@ def compare_results(
             "method": r.method,
             "regressed": verdict == "regressed",
             "verdict": verdict,
-            "change": _change(r, base_ds, cand_ds, run_cfg),
+            "change": _change(r, base_pts, cand_pts, run_cfg),
             "cells": cells,
             "cells_total": len(cells),
             "cells_regressed": cell_verdicts.count(REGRESSED),
@@ -457,6 +497,11 @@ def compare_results(
                 "candidate": claim["candidate"],
             }
         metrics.append(metric)
+    if no_shared_point:
+        # The sides measured other points: there is nothing to pair, so no verdict.
+        for rv in shared:
+            counts[NOT_COMPARABLE] = counts.get(NOT_COMPARABLE, 0) + 1
+            metrics.append(_not_comparable_metric(rv, NO_SHARED_POINT, _margin_of_run(run_cfg)))
 
     unpaired: dict[str, Any] = {"candidate_only": candidate_only, "baseline_only": baseline_only}
     if left_out["baseline_only"] or left_out["candidate_only"]:
