@@ -446,6 +446,17 @@ def agent_guide() -> str:
     return (Path(__file__).parent / "AGENT_GUIDE.md").read_text(encoding="utf-8")
 
 
+def _write_utf8(text: str) -> None:
+    """Write ``text`` to stdout as UTF-8, whatever encoding stdout declares."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8"))
+    buffer.flush()
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint.
 
@@ -466,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
 
     if argv and argv[0] == "guide":
-        print(agent_guide(), end="")  # noqa: T201 - CLI prints the guide
+        _write_utf8(agent_guide())
         return 0
     if argv and argv[0] == "stamp":
         from bencher.source_link import main as stamp_main
