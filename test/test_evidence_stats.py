@@ -663,3 +663,9 @@ def test_one_sample_on_each_side_is_not_judged():
 def test_no_swept_input_gives_no_cells():
     base = xr.DataArray([10.0, 10.1], dims=("repeat",))
     assert _cell_changes(base, base + 2, "minimize", 10.0) == []
+
+
+def test_a_one_cell_grid_gives_no_cells():
+    # One cell is the grid mean, which the change record already judges.
+    base, cand = _cells_da([[10.0, 10.1, 9.9]], xs=(0,)), _cells_da([[12.0, 12.1, 11.9]], xs=(0,))
+    assert _cell_changes(base, cand, "minimize", 10.0) == []
