@@ -906,10 +906,12 @@ class Bench(BenchPlotServer):
         try:
             return self._run_sweep(bench_cfg, run_cfg, time_src, sample_order)
         finally:
-            # The benchmark_inputs and history caches each hold an open sqlite
-            # connection. Close them when the sweep ends, also when it raises;
-            # the next sweep on this Bench opens them again on first access.
+            # The benchmark_inputs, history and sample caches each hold an open
+            # sqlite connection. Close them when the sweep ends, also when it
+            # raises; the next sweep on this Bench opens them again on first access.
             self._collector.close_caches()
+            if self.sample_cache is not None:
+                self.sample_cache.close()
 
     def _run_sweep(
         self,
@@ -918,7 +920,7 @@ class Bench(BenchPlotServer):
         time_src: datetime | None,
         sample_order: SampleOrder,
     ) -> BenchResult:
-        """Body of :meth:`run_sweep`; the caller closes the collector caches."""
+        """Body of :meth:`run_sweep`; the caller closes the collector and sample caches."""
         timings = SweepTimings()
 
         if caches_disabled_by_env():

@@ -694,7 +694,10 @@ class FutureCache:
 
     def close(self) -> None:
         """Close the cache and shutdown the executor if they exist."""
-        if self.cache:
+        # `is not None`, not truthiness: a diskcache Cache has __len__, so an
+        # empty cache (a sweep that raised before it stored a sample) is falsy
+        # and its open sqlite connection would never be closed.
+        if self.cache is not None:
             self.cache.close()
         if self.executor:
             self.executor.shutdown()

@@ -74,3 +74,45 @@ def test_over_time_sweeps_close_the_history_cache(tmp_path, monkeypatch) -> None
         del bench, second
         gc.collect()
     assert _resource_warnings(caught) == []
+
+
+class FlakySweep(bn.ParametrizedSweep):
+    """Raises while ``fail`` is set, so one Bench can run a failed sweep and then a good one."""
+
+    fail = True
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
+    out = bn.ResultFloat()
+
+    def benchmark(self):
+        if FlakySweep.fail:
+            raise RuntimeError("benchmark failed")
+        self.out = self.x * 2
+
+
+def _sample_cache_is_open(bench: bn.Bench) -> bool:
+    cache = bench.sample_cache
+    if cache is None or cache.cache is None:
+        return False
+    return getattr(cache.cache._local, "con", None) is not None
+
+
+def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(FlakySweep, "fail", True)
+    run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        bench = FlakySweep().to_bench(run_cfg)
+        with pytest.raises(RuntimeError, match="benchmark failed"):
+            bench.plot_sweep("sample_close_on_error")
+        assert not _sample_cache_is_open(bench)
+
+        # The next sweep on the same Bench opens the sample cache again and runs.
+        monkeypatch.setattr(FlakySweep, "fail", False)
+        res = bench.plot_sweep("sample_close_on_error")
+        assert res.ds["out"].values.ravel().tolist() == [0.0, 2.0]
+        assert not _sample_cache_is_open(bench)
+
+        del bench, res
+        gc.collect()
+    assert _resource_warnings(caught) == []
