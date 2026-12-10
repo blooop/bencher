@@ -475,7 +475,10 @@ def test_one_cell_regression_changes_the_verdict():
     ]
     markdown = bn.evidence_markdown(base, cand, comparison=comparison)
     first = markdown.splitlines()[0]
-    assert "0 improved, 1 regressed (1 of 20 cells), 0 unchanged, margin ±10%" in first
+    assert (
+        "metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 20 regressed; margin ±10%"
+        in first
+    )
     worst = next(line for line in markdown.splitlines() if line.startswith("worst cell"))
     assert worst.startswith("worst cell: obj=mug, speed=2 +15.")
     assert "99.75% CI [" in worst
@@ -485,7 +488,12 @@ def test_one_cell_regression_changes_the_verdict():
 
 def test_no_cell_change_keeps_the_counts():
     comparison = bn.compare_results(_collect_grasp(0.0, 1), _collect_grasp(0.0, 2))
-    assert comparison["summary"] == {"improved": 0, "regressed": 0, "unchanged": 1}
+    assert comparison["summary"] == {
+        "improved": 0,
+        "regressed": 0,
+        "changed, size not clear": 0,
+        "unchanged": 1,
+    }
     assert comparison["metrics"][0]["cells_regressed"] == 0
 
 
@@ -495,7 +503,7 @@ def test_one_repeat_leaves_every_cell_not_judged():
     metric = comparison["metrics"][0]
     assert (metric["verdict"], metric["cells_not_judged"]) == ("unchanged", 20)
     markdown = bn.evidence_markdown(base, cand, comparison=comparison)
-    assert "20 cells not judged" in markdown.splitlines()[0]
+    assert "cells: 0 of 20 regressed, 20 not judged" in markdown.splitlines()[0]
     assert "cells: 20 not judged (too few samples for a CI)" in markdown
 
 
@@ -535,7 +543,7 @@ def _table_evidence(values: dict, tag: str) -> list[str]:
 
 def test_the_worst_cell_line_names_a_regressed_cell_with_a_zero_baseline():
     lines = _table_evidence({(0, "a"): [0.0, 0.0, 0.0], (1, "a"): [5.0, 5.1, 4.9]}, "zero")
-    assert "1 regressed (1 of 4 cells)" in lines[0]
+    assert "metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 4 regressed" in lines[0]
     worst = next(line for line in lines if line.startswith("worst cell"))
     assert worst.startswith("worst cell: obj=a ")
     assert "→ regressed (1 of 4 cells regressed)" in worst
@@ -545,10 +553,46 @@ def test_the_worst_cell_line_prefers_a_regressed_cell_to_a_bigger_noisy_move():
     # a: +80% but too noisy to judge; b: +15% and clear of the noise.
     values = {(1, "a"): [10.0, 30.0, 14.0], (1, "b"): [11.5, 11.6, 11.4]}
     lines = _table_evidence(values, "noisy")
-    assert "1 regressed (1 of 4 cells)" in lines[0]
+    assert "metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 4 regressed" in lines[0]
     worst = next(line for line in lines if line.startswith("worst cell"))
     assert worst.startswith("worst cell: obj=b +15.0%")
     assert "→ regressed (1 of 4 cells regressed)" in worst
+
+
+def test_a_cell_whose_size_is_unclear_is_counted_and_named():
+    # obj=b is +8%: its interval clears 0 and reaches past the ±10% margin.
+    Table.VALUES, Table._next = {(1, "b"): [10.8, 10.81, 10.79]}, {}
+    sides = []
+    for side in (0, 1):
+        bench = bn.Bench(f"table_unclear_{side}", Table())
+        sides.append(
+            bench.collect(
+                input_vars=["obj"],
+                result_vars=["cost"],
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    comparison = bn.compare_results(*sides)
+    assert comparison["summary"] == {
+        "improved": 0,
+        "regressed": 0,
+        "changed, size not clear": 1,
+        "unchanged": 0,
+    }
+    (metric,) = comparison["metrics"]
+    assert (metric["verdict"], metric["regressed"]) == ("changed, size not clear", False)
+    assert metric["cells_size_unclear"] == 1
+    lines = bn.evidence_markdown(*sides, comparison=comparison).splitlines()
+    assert lines[0].startswith(
+        "**bencher A/B:** metrics: 0 improved, 0 regressed, 0 unchanged,"
+        " 1 changed (size not clear); cells: 0 of 4 regressed, 1 size not clear; margin ±10%"
+    )
+    worst = next(line for line in lines if line.startswith("worst cell"))
+    assert worst.startswith("worst cell: obj=b +8.0%")
+    assert "repeat noise only" in worst
+    assert "→ changed, size not clear (0 of 4 cells regressed)" in worst
 
 
 class Pair(bn.ParametrizedSweep):
@@ -596,12 +640,12 @@ _B_UP = {(1, "b"): [11.5, 11.6, 11.4]}
 def test_the_first_line_counts_cells_per_metric_when_two_metrics_share_a_grid():
     # One of 4 cells regressed in cost; wait is steady. 4 cells, 2 metrics.
     lines = bn.evidence_markdown(*_pair_sides(_B_UP, "two")).splitlines()
-    assert "1 regressed (1 of 8 cell results)" in lines[0]
+    assert "1 regressed, 1 unchanged; cell results: 1 of 8 regressed" in lines[0]
 
 
 def test_the_first_line_says_cells_for_one_metric():
     lines = bn.evidence_markdown(*_pair_sides(_B_UP, "one", metrics=("cost",))).splitlines()
-    assert "1 regressed (1 of 4 cells)" in lines[0]
+    assert "metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 4 regressed" in lines[0]
 
 
 def test_a_cell_only_the_candidate_holds_is_listed_as_not_judged():
