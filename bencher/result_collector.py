@@ -27,9 +27,9 @@ from bencher.history import (
     HistoryEvent,
     HistoryEventKind,
     OnHistoryReset,
+    _collapse_over_time_coords,
     _concat_keep_dim_coords,
     apply_policy,
-    collapse_over_time_coords,
     column_meta,
     current_time_value,
     data_var_columns,
@@ -846,7 +846,7 @@ class ResultCollector:
                 logger.info("did not detect any historical data")
             else:
                 logger.info("loading historical data from cache")
-                ds_old = collapse_over_time_coords(record["dataset"], dataset)
+                ds_old = _collapse_over_time_coords(record["dataset"], dataset)
                 record = dict(record)
                 record["dataset"] = ds_old
                 execution_metadata = dict(record.get("event_metadata", {}))

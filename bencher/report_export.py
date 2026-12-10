@@ -43,9 +43,9 @@ from bencher.change_stats import (
 from bencher.claims import evaluate_claim, outcome_to_dict
 from bencher.history import (
     _concat_keep_dim_coords,
-    grid_against_points,
-    keep_shared_points,
-    points_only_one_side_holds,
+    _grid_against_points,
+    _keep_shared_points,
+    _points_only_one_side_holds,
 )
 from bencher.regression import (
     _finite_or_none,
@@ -284,8 +284,8 @@ def _change(
     return change_between(base_ds[reg.variable], cand_ds[reg.variable], reg.direction, margin)
 
 
-NO_SHARED_POINT = "no shared point"
-GRID_AGAINST_POINTS = "a grid against a points list; sweep both sides the same way"
+_NO_SHARED_POINT = "no shared point"
+_GRID_AGAINST_POINTS = "a grid against a points list; sweep both sides the same way"
 
 
 def _margin_of_run(run_cfg: BenchRunCfg) -> float:
@@ -420,16 +420,16 @@ def compare_results(
     base_ds = _snapshot_ds(baseline)
     cand_ds = _snapshot_ds(candidate)
     names = [rv.name for rv in shared]
-    left_out = points_only_one_side_holds(base_ds, cand_ds, names)
+    left_out = _points_only_one_side_holds(base_ds, cand_ds, names)
     # One filter for detection, the cells and the change record: only the points that
     # both sides measured, so the count behind the family-wise level, the cells
     # judged and the intervals shown agree. Claims still see every point.
-    base_pts, cand_pts, no_shared_point = keep_shared_points(base_ds, cand_ds, names)
-    apart_reason = NO_SHARED_POINT if no_shared_point else None
+    base_pts, cand_pts, no_shared_point = _keep_shared_points(base_ds, cand_ds, names)
+    apart_reason = _NO_SHARED_POINT if no_shared_point else None
     results: list[RegressionResult] = []
-    if grid_against_points(base_ds, cand_ds):
+    if _grid_against_points(base_ds, cand_ds):
         # A grid and a points list cannot be stacked on one axis: no verdict.
-        apart_reason = GRID_AGAINST_POINTS
+        apart_reason = _GRID_AGAINST_POINTS
     else:
         # Keep each point's input coords one-dimensional, so the detector sees the
         # points dims.

@@ -24,7 +24,7 @@ from bencher.change_stats import (
     _cell_change_interval,
     _mean_interval,
 )
-from bencher.history import BIRTH_ATTR, points_cells_of_every_run
+from bencher.history import BIRTH_ATTR, _points_cells_of_every_run
 from bencher.optional_deps import full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label
@@ -1946,7 +1946,7 @@ def detect_regressions(
         is_override = var_name in overrides
 
         # A changed points list leaves empty cells; compare only the points of every run.
-        da = points_cells_of_every_run(dataset[var_name], dataset)
+        da = _points_cells_of_every_run(dataset[var_name], dataset)
         direction = rv.direction if hasattr(rv, "direction") else OptDir.none
 
         # Points since the column's birth (history reconciliation stamps the
