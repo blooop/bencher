@@ -227,3 +227,51 @@ def test_an_imported_table_pairs_with_a_real_points_sweep_in_compare():
     (metric,) = compare_results(real, imported)["metrics"]
     assert metric["change"]["n"] == 2
     assert metric["change_percent"] == pytest.approx(10.0)
+
+
+def test_a_table_imported_with_its_inputs_in_another_order_pairs_every_point():
+    """The label sorts the inputs by name, so input_vars order does not matter."""
+    points = [{"inflation": 0.3, "surface": "wet"}, {"inflation": 0.7, "surface": "dry"}]
+    real = (
+        Tyre()
+        .to_bench(bn.BenchRunCfg(auto_plot=False, repeats=3, cache_results=False))
+        .plot_sweep("real", input_vars=[bn.PointsSweep(points)], result_vars=["time"])
+    )
+    imported = bn.BenchResult.from_dataframe(
+        real.to_pandas(), input_vars=["surface", "inflation"], result_vars=[Tyre.param.time]
+    )
+    assert list(imported.to_xarray()["point"].values) == list(real.to_xarray()["point"].values)
+    (metric,) = compare_results(real, imported)["metrics"]
+    assert metric["change"]["n"] == len(points)
+    assert "points" not in compare_results(real, imported)["unpaired"]
+
+
+class Studded(bn.ParametrizedSweep):
+    inflation = bn.FloatSweep(default=0.3, bounds=(0.0, 1.0))
+    studded = bn.BoolSweep()
+    time = bn.ResultFloat(units="s", direction=bn.OptDir.minimize)
+
+    def benchmark(self):
+        self.time = 1.0 + self.inflation + (0.2 if self.studded else 0.0)
+
+
+def test_a_bool_input_round_trips_through_to_pandas_and_pairs_every_point():
+    """A bool input came back from to_pandas() as 'True'/'False', so the imported
+    label read studded='True' and compare paired no point."""
+    points = [{"inflation": 0.3, "studded": True}, {"inflation": 0.3, "studded": False}]
+    real = (
+        Studded()
+        .to_bench(bn.BenchRunCfg(auto_plot=False, repeats=3, cache_results=False))
+        .plot_sweep("real", input_vars=[bn.PointsSweep(points)], result_vars=["time"])
+    )
+    imported = bn.BenchResult.from_dataframe(
+        real.to_pandas(), input_vars=["inflation", "studded"], result_vars=[Studded.param.time]
+    )
+    assert list(imported.to_xarray()["point"].values) == [
+        "inflation=0.3, studded=True",
+        "inflation=0.3, studded=False",
+    ]
+    comparison = compare_results(real, imported)
+    (metric,) = comparison["metrics"]
+    assert metric["change"]["n"] == len(points)
+    assert "points" not in comparison["unpaired"]
