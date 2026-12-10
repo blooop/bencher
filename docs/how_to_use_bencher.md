@@ -134,6 +134,9 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
 - With `over_time=True`, a run with a changed points list joins the same history. A point
   that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
   one value per point. Keep the same list for each run to get a full history.
+- Regression detection uses only the points that every run measured, so a changed list is
+  not a regression by itself. `bencher compare` (`compare_results`) uses only the points
+  that both sides measured, and lists the others in `unpaired.points`.
 
 ## The Subsampling Divisions System
 
