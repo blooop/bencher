@@ -319,3 +319,18 @@ def test_direction_none_reports_a_move_either_way_in_one_cell(shift):
         _grid(shift=shift), _Cfg([_cost(OptDir.none)]), _RunCfg("percentage")
     )
     assert [r.cell for r in report.results if r.cell] == [{"obj": "mug", "speed": 2.0}]
+
+
+def test_a_cell_on_a_young_baseline_notifies_and_does_not_block():
+    run_cfg = _RunCfg("percentage")
+    run_cfg.regression_min_history = 5
+    report = detect_regressions(_grid(n_times=3, shift=0.30), _Cfg([_cost()]), run_cfg)
+    cells = [r for r in report.results if r.cell is not None]
+    assert [r.cell for r in cells] == [{"obj": "mug", "speed": 2.0}]
+    assert cells[0].young_baseline is True
+    assert report.has_regressions
+    assert not report.has_blocking_regressions
+    rows = [line for line in report.to_markdown().splitlines() if "speed=2" in line]
+    assert len(rows) == 1
+    assert "†" in rows[0]
+
