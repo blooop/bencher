@@ -408,7 +408,7 @@ class ComposableContainerRerun(ComposableContainerBase):
     :meth:`append` when a recording needs an explicit override.
 
     ``application_id`` goes through :func:`bencher.utils.rerun_application_id`, so a
-    character that rerun does not keep becomes ``-`` instead of a hashed rename.
+    character that rerun does not keep becomes ``-`` instead of a rename by rerun.
     """
 
     container: list[RerunRecording] = field(default_factory=list)

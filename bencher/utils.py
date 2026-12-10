@@ -325,6 +325,7 @@ def gen_image_path(image_name: str = "img", filetype: str = ".png") -> str:
 # characters, at most this long, reaches the recording unchanged.
 RERUN_APPLICATION_ID_MAX_LEN = 180
 _RERUN_APPLICATION_ID_DISALLOWED = re.compile(r"[^A-Za-z0-9_\-:\[\] ]")
+_RERUN_APPLICATION_ID_DIGEST_LEN = 8
 
 
 def rerun_application_id(name: str) -> str:
@@ -337,12 +338,23 @@ def rerun_application_id(name: str) -> str:
     keeps these characters: ASCII letters, digits, ``_``, ``-``, ``:``, ``[``, ``]`` and
     space. It also keeps an ID of up to 180 characters.
 
-    This function changes every other character to ``-`` and cuts the ID to 180
-    characters. The result is stable and has no hash. An empty name gives ``"bencher"``,
-    because rerun does not accept an empty ID.
+    A name that is already such an ID comes back unchanged. Any other name has each
+    other character changed to ``-``, is cut short, and gets ``-`` and the first 8 hex
+    characters of the SHA-1 of the original name at the end, at most 180 characters in
+    all. The suffix keeps two names apart that change to the same text, such as
+    ``"a/b"`` and ``"a.b"``, and it is the same on every run. An empty name gives
+    ``"bencher"``, because rerun does not accept an empty ID.
     """
-    app_id = _RERUN_APPLICATION_ID_DISALLOWED.sub("-", name)[:RERUN_APPLICATION_ID_MAX_LEN]
-    return app_id or "bencher"
+    if not name:
+        return "bencher"
+    if len(name) <= RERUN_APPLICATION_ID_MAX_LEN and not _RERUN_APPLICATION_ID_DISALLOWED.search(
+        name
+    ):
+        return name
+    digest = hashlib.sha1(name.encode("utf-8"), usedforsecurity=False).hexdigest()
+    digest = digest[:_RERUN_APPLICATION_ID_DIGEST_LEN]
+    keep = RERUN_APPLICATION_ID_MAX_LEN - _RERUN_APPLICATION_ID_DIGEST_LEN - 1
+    return f"{_RERUN_APPLICATION_ID_DISALLOWED.sub('-', name)[:keep]}-{digest}"
 
 
 def gen_rerun_data_path(rrd_name: str = "rrd", filetype: str = ".rrd") -> str:
