@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
   when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+- `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
+  source tree that is not installed). bencher reads it on first use, so
+  `import bencher` stays fast.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
