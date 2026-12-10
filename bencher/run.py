@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from bencher.bench_cfg import BenchCfg, BenchRunCfg, ShowMode, normalize_show
 from bencher.launch_env import show_disabled_by_env
+from bencher.optional_deps import PLOTTING_INSTALLED
 from bencher.results.render_failure import report_render_failure
 from bencher.utils import UNSET
 from bencher.variables.parametrised_sweep import ParametrizedSweep
@@ -264,7 +265,8 @@ def run(
             finally:
                 _show_after_run.reset(show_token)
             # Context has exited — resources are released. Now display the report.
-            if show_mode is not ShowMode.NONE:
+            # A light install has no report to show: br.run logged that and went on.
+            if show_mode is not ShowMode.NONE and PLOTTING_INSTALLED:
                 br.show(show=show, publish=publish)
     finally:
         if bench_to_close is not None:

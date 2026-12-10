@@ -433,32 +433,74 @@ REPORT_PROBE = textwrap.dedent(
         return bench
 
 
-    bn.run(example, {kwargs})
+    results = bn.run(example, {kwargs})
+    print(f"RESULTS={{len(results)}}", file=sys.stderr)
     """
 )
 
+# A run that only shows the report: the display is skipped, and the results come back.
+SHOW_ONLY = [
+    "save=False, show='html'",
+    # bn.run shows by default.
+    "",
+    # bn.run shows after the sampling context exits, outside BenchRunner.run.
+    "show='html', sampling_context=__import__('contextlib').nullcontext()",
+    # A progressive run shows once per level; it still logs one line.
+    "repeats=1, max_repeats=2, subsampling_divisions=1, max_subsampling_divisions=2",
+]
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        "save=True, show=False",
-        "save=False, show='html'",
-        # bn.run shows after the sampling context exits, outside BenchRunner.run.
-        "show='html', sampling_context=__import__('contextlib').nullcontext()",
-        # The complete report for report_directory or publication is an HTML report too.
-        "save=False, show=False, report_directory='complete'",
-        # publish renders the report too, for a publisher callback and for GitHub Pages.
+# A run that asks to keep the report: the error comes before the first sample.
+KEEP_REPORT = [
+    ("save=True, show=False", "save=False"),
+    ("save=True, show='html', sampling_context=__import__('contextlib').nullcontext()", "save"),
+    # The complete report for report_directory or publication is an HTML report too.
+    ("save=False, show=False, report_directory='complete'", "report_directory"),
+    # publish renders the report too, for a publisher callback and for GitHub Pages.
+    (
         "save=False, show=False, publish=True, publisher=lambda branch: ('remote', 'url')",
-    ],
-)
-def test_a_run_that_asks_for_the_report_warns_before_the_sweep(tmp_path, core_env, kwargs):
-    """The report needs the full install; say so before the sweep, not after it."""
+        "publish=False",
+    ),
+]
+
+
+@pytest.mark.parametrize("kwargs", SHOW_ONLY)
+def test_a_light_install_skips_the_show_with_one_line_and_returns_the_results(
+    tmp_path, core_env, kwargs
+):
+    """The show is display only: one log line, no error, and the samples come back."""
     # BROWSER=true: should the run get as far as opening a browser, it opens none.
     env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
     proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
-    warning = proc.stderr.find(f"report needs `{FULL_INSTALL_COMMAND}`")
-    assert warning != -1, proc.stderr
-    assert warning < proc.stderr.index("WORKER-CALL"), proc.stderr
+    assert proc.returncode == 0, proc.stderr
+    assert "RESULTS=" in proc.stderr, proc.stderr
+    assert proc.stderr.count(f"report needs `{FULL_INSTALL_COMMAND}`") == 1, proc.stderr
+    assert proc.stderr.index("report needs") < proc.stderr.index("WORKER-CALL"), proc.stderr
+
+
+@pytest.mark.parametrize(("kwargs", "option"), KEEP_REPORT)
+def test_a_light_install_stops_a_run_that_keeps_the_report_before_the_sweep(
+    tmp_path, core_env, kwargs, option
+):
+    """Save, publish and export keep their error, but it comes before any sample."""
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    assert proc.returncode != 0, proc.stderr
+    assert "WORKER-CALL" not in proc.stderr, proc.stderr
+    (error,) = [line for line in proc.stderr.splitlines() if ".FullInstallRequiredError: " in line]
+    assert f"report needs `{FULL_INSTALL_COMMAND}`" in error, error
+    assert "Nothing was sampled" in error, error
+    assert option in error, error
+
+
+def test_a_publisher_object_does_not_stop_a_light_install_run(tmp_path, core_env):
+    """A Publisher's errors are logged and the run goes on, so it is no reason to stop."""
+    kwargs = (
+        "save=False, show=False, publish=True, "
+        "publisher=type('P', (), {'publish': lambda self, report: None})()"
+    )
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, core_env)
+    assert proc.returncode == 0, proc.stderr
+    assert "RESULTS=1" in proc.stderr, proc.stderr
 
 
 @pytest.mark.parametrize(
@@ -476,41 +518,10 @@ def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env
     assert "report needs" not in proc.stderr, proc.stderr
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        "save=True, show='html', sampling_context=__import__('contextlib').nullcontext()",
-        (
-            "save=True, show=False, repeats=1, max_repeats=2, subsampling_divisions=1, "
-            "max_subsampling_divisions=2"
-        ),
-    ],
-)
-def test_a_run_warns_about_the_report_once(tmp_path, core_env, kwargs):
-    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
-    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
-    assert proc.stderr.count("report needs") == 1, proc.stderr
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "option"),
-    [
-        ("save=True, show=False", "save=False"),
-        ("save=False, show='html'", "show=False"),
-        ("save=False, show=False, report_directory='complete'", "report_directory"),
-        ("save=False, show=False, publish=True, publisher=lambda b: ('r', 'u')", "publish=False"),
-    ],
-)
-def test_the_warning_names_the_option_that_avoids_the_report(tmp_path, core_env, kwargs, option):
-    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
-    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
-    (warning,) = [line for line in proc.stderr.splitlines() if "report needs" in line]
-    assert option in warning, warning
-
-
-def test_a_full_install_does_not_warn_that_the_report_needs_it(caplog):
-    from bencher.bench_runner import _warn_if_report_needs_full_install
+def test_a_full_install_neither_skips_the_show_nor_stops_the_run(caplog):
+    from bencher.bench_runner import _light_install_skips_show
 
     with caplog.at_level(logging.WARNING):
-        _warn_if_report_needs_full_install(save=True, show=True, export=True, publish=True)
+        assert not _light_install_skips_show(save=True, show=True, export=True, publish=True)
+        assert not _light_install_skips_show(save=False, show=True)
     assert "report needs" not in caplog.text
