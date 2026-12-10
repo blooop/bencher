@@ -506,6 +506,7 @@ class Bench(BenchPlotServer):
         aggregate: bool | int | list[str] | None = None,
         agg_fn: AggFn | str = AggFn.MEAN.value,
         auto_plot: bool | None = None,
+        repeats: int | None = None,
     ) -> BenchResult:
         """The all-in-one function for benchmarking and results plotting.
 
@@ -561,6 +562,9 @@ class Bench(BenchPlotServer):
                 defers to ``run_cfg``, setting ``run_cfg.auto_plot = False`` once disables
                 plotting for every ``plot_sweep`` call that uses that config — including calls
                 nested inside benchmark functions you don't control.
+            repeats (int, optional): Number of times to evaluate each parameter combination.
+                ``None`` (default) uses ``run_cfg.repeats``. When set, bencher applies it to a
+                copy of ``run_cfg``; the caller's object keeps its own value.
 
         Returns:
             BenchResult: An object containing all the benchmark data and results
@@ -613,6 +617,10 @@ class Bench(BenchPlotServer):
             else:
                 run_cfg = deepcopy(self.run_cfg)
                 logger.info("Copy run cfg from bench class")
+        if repeats is not None:
+            # Copy so that the caller's run_cfg (or self.run_cfg) keeps its own repeats.
+            run_cfg = deepcopy(run_cfg)
+            run_cfg.repeats = repeats
 
         # Normalize and validate both fault-tolerance knobs here, before any
         # sampling happens. Deferring either check to the end of the run means a
