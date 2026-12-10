@@ -37,10 +37,15 @@ EXPECTED_FULL = {"holoviews", "hvplot", "panel", "optuna", "plotly", "sklearn", 
 TRANSITIVE_HEAVY = {"bokeh", "scipy", "tornado"}
 
 
-def _import_name(requirement: str) -> str:
-    name = re.split(r"[\[<>=!~ ;]", requirement, maxsplit=1)[0]
+def _dist_name(requirement: str) -> str:
+    """The distribution name of *requirement*, normalized as pip reads it."""
+    name = re.split(r"[\[<>=!~ ;]", requirement.strip(), maxsplit=1)[0]
     # PEP 503: pip treats runs of "-", "_" and "." as one "-", case ignored.
-    name = re.sub(r"[-_.]+", "-", name).lower()
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _import_name(requirement: str) -> str:
+    name = _dist_name(requirement)
     return IMPORT_NAME.get(name, name)
 
 
@@ -80,8 +85,11 @@ def test_the_docs_build_installs_the_full_extra() -> None:
 def _repeated_pins(lines: list[str]) -> set[str]:
     """The names in *lines* that the full, rerun or seaborn extra already declares."""
     extras = PROJECT["optional-dependencies"]
-    declared = {_import_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
-    return {_import_name(line) for line in lines if line.strip()} & declared
+    declared = {_dist_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
+    pinned = {
+        _dist_name(line) for line in lines if line.strip() and not line.lstrip().startswith("#")
+    }
+    return pinned & declared
 
 
 def test_docs_requirements_repeat_no_extra() -> None:
@@ -90,10 +98,18 @@ def test_docs_requirements_repeat_no_extra() -> None:
     assert not _repeated_pins(lines)
 
 
-@pytest.mark.parametrize("spelling", ["rerun_sdk>=0.33,<0.45", "Rerun.SDK", "rerun-sdk"])
+@pytest.mark.parametrize(
+    "spelling", ["rerun_sdk>=0.33,<0.45", "Rerun.SDK", "rerun-sdk", "  rerun-sdk>=0.33"]
+)
 def test_a_repeated_pin_is_caught_in_any_pip_spelling(spelling: str) -> None:
     """pip reads ``rerun_sdk`` and ``Rerun.SDK`` as ``rerun-sdk`` (PEP 503), so the check must too."""
     assert _repeated_pins([spelling]) == {"rerun-sdk"}
+
+
+def test_a_pin_is_compared_by_distribution_not_import_name() -> None:
+    """``sklearn`` is its own distribution on PyPI, not a second pin of ``scikit-learn``."""
+    assert _repeated_pins(["sklearn", "# scikit-learn", ""]) == set()
+    assert _repeated_pins(["scikit_learn"]) == {"scikit-learn"}
 
 
 def test_the_classifiers_name_every_supported_python() -> None:
