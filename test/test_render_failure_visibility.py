@@ -431,6 +431,29 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
         assert len(render_warnings) == 1
         assert render_warnings[0].filename == __file__
 
+    def test_later_report_error_still_emits_the_held_warning(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match="later section failed"):
+                self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert len(render_warnings) == 1
+
+    def test_warning_as_error_does_not_replace_a_later_report_error(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(ValueError, match="later section failed"),
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+
 
 class TestExtraPanelFailureName(unittest.TestCase):
     """The failure pane for an ``extra_panels`` entry reads ``__name__`` before ``repr``."""
