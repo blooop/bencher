@@ -176,3 +176,56 @@ def test_sample_cache_closes_when_a_collector_cache_close_raises(tmp_path, monke
     with pytest.raises(OSError, match="collector close failed"):
         bench.plot_sweep("sample_close_after_collector_error")
     assert not _sample_cache_is_open(bench)
+
+
+class FlakyObjective(bn.ParametrizedSweep):
+    """An optimize target that raises; a test swaps in ``_minimize_x`` to make it pass."""
+
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
+    out = bn.ResultFloat(direction=bn.OptDir.minimize)
+
+    def benchmark(self):
+        raise RuntimeError("objective failed")
+
+
+def _minimize_x(self) -> None:
+    self.out = self.x
+
+
+class NoDirection(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
+    out = bn.ResultFloat(direction=bn.OptDir.none)
+
+    def benchmark(self):
+        self.out = self.x
+
+
+def test_failed_optimize_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
+    # Collect what earlier tests left, so only this test's connections count.
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        bench = FlakyObjective().to_bench(run_cfg)
+        with pytest.raises(RuntimeError, match="objective failed"):
+            bench.optimize(n_trials=2, plot=False)
+        assert not _sample_cache_is_open(bench)
+
+        # The next optimize on the same Bench opens the sample cache again and runs.
+        monkeypatch.setattr(FlakyObjective, "benchmark", _minimize_x)
+        res = bench.optimize(n_trials=2, plot=False)
+        assert res is not None
+        assert len(res.study.trials) >= 2
+        assert not _sample_cache_is_open(bench)
+
+        del bench, res
+        gc.collect()
+    assert _resource_warnings(caught) == []
+
+
+def test_optimize_without_a_direction_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    bench = NoDirection().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
+    assert bench.optimize(n_trials=2, plot=False) is None
+    assert not _sample_cache_is_open(bench)
