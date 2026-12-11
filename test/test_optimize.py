@@ -1217,6 +1217,17 @@ class TestOptimizeResultSamples:
         assert ds.sizes["repeat"] >= 3
         assert int(ds["loss"].notnull().sum()) == 6
 
+    def test_repeat_padding_is_not_a_nan_sample(self, caplog):
+        """A point with fewer repeats is padded with NaN: the padding is not a sample."""
+        bench = bn.Bench("opt_points_pad", SmallIntDesign(), run_cfg=_no_cache_run_cfg())
+        first = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
+        ds = first.result.to_xarray()
+        assert ds.sizes["point"] * ds.sizes["repeat"] > 6  # the result holds padding
+        with caplog.at_level(logging.WARNING, logger="bencher"):
+            second = bench.optimize(n_trials=1, plot=False)
+        assert second.n_warm_start_trials == 6
+        assert "NaN" not in caplog.text
+
     def test_save_and_compare_two_studies(self, tmp_path):
         bench = bn.Bench("opt_points_cmp", SmallIntDesign(), run_cfg=_no_cache_run_cfg())
         first = bench.optimize(n_trials=6, sampler=_seeded_sampler(), plot=False)
