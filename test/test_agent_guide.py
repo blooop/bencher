@@ -104,3 +104,27 @@ def test_guide_claim_line_is_one_that_compare_writes(tmp_path):
     write_evidence(_sized_result(0.0), _sized_result(0.1), markdown_path=md)
     lines = [line.removeprefix("- ") for line in md.read_text(encoding="utf-8").splitlines()]
     assert any(re.fullmatch(pattern, line) for line in lines), (pattern, lines)
+
+
+def test_scorecard_finds_each_summary_path_the_guide_names(tmp_path):
+    # The guide names two ways to feed the scorecard; each must reach it.
+    from bencher.report_export import result_to_json
+    from bencher.scorecard.config import ScorecardConfig
+    from bencher.scorecard.discover import discover_summaries
+
+    guide = " ".join(_agent_guide().split())
+    assert 'report_directory="<reports_dir>/<tag>"' in guide
+    assert "`<reports_dir>/<tag>/<bench_name>.summary.json`" in guide
+
+    _Sized.offset = 0.0
+    bn.run(
+        _Sized,
+        show=False,
+        report_directory=str(tmp_path / "exported"),
+        run_cfg=bn.BenchRunCfg(cache_samples=False),
+    )
+    result_to_json(
+        _sized_result(0.0), tmp_path / "written" / "sized.summary.json", include_series=True
+    )
+    found = {r["tag"] for r in discover_summaries(tmp_path, ScorecardConfig())}
+    assert found == {"exported", "written"}
