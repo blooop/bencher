@@ -15,9 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
 - The API docs no longer list private names (names that start with `_`).
 
-### Fixed
-- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
-
 ### Removed
 - **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
   `BenchCfg`. No code read it, so it never changed what a run did. A call that passes
@@ -26,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The skipped test `test_unique_file_names`, which could not pass.
 
 ### Fixed
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
   `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
   rerun application ID, so a `/` or `..` in the name can no longer nest the path or
