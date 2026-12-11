@@ -39,9 +39,7 @@ def _result_var(rv: str | param.Parameter) -> param.Parameter:
     return rv
 
 
-def _check_columns(
-    df: pd.DataFrame, input_names: list[str], rvs: list[param.Parameter]
-) -> None:
+def _check_columns(df: pd.DataFrame, input_names: list[str], rvs: list[param.Parameter]) -> None:
     import pandas as pd
 
     result_names = [rv.name for rv in rvs]
