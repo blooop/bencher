@@ -375,6 +375,86 @@ class TestToAutoWarningAsError(unittest.TestCase):
         assert _LATER_AUTO_CALLS == [1], "a callback after a failed plugin must still run"
 
 
+_LATER_PANEL_CALLS: list[int] = []
+
+
+def _failing_extra_panel(_res):
+    raise RuntimeError("synthetic extra panel failure")
+
+
+def _later_extra_panel(_res):
+    _LATER_PANEL_CALLS.append(1)
+    return pn.pane.Markdown("LATER_EXTRA_PANEL")
+
+
+class TestExtraPanelWarningAsError(unittest.TestCase):
+    """``to_auto_plots`` keeps the ``plot()`` contract for ``extra_panels``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_warning_as_error_still_builds_the_whole_report(self):
+        # Under `-W error` the warning must still raise, but only after every extra
+        # panel has run and the rest of the report has been built.
+        _LATER_PANEL_CALLS.clear()
+        built_panes = []
+
+        def _spy_report(what, exc):
+            pane = report_render_failure(what, exc)
+            built_panes.append(pane.name)
+            return pane
+
+        with (
+            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(
+                self.res.bench_cfg,
+                "to_post_description",
+                wraps=self.res.bench_cfg.to_post_description,
+            ) as post_description,
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic extra panel failure"),
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        assert _LATER_PANEL_CALLS == [1], "a panel after the failed one must still run"
+        assert built_panes == ["Extra panel '_failing_extra_panel' (failed)"]
+        post_description.assert_called_once()
+
+    def test_failure_pane_and_later_panel_both_show(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        texts = _pane_texts(panel)
+        assert "Extra panel '_failing_extra_panel' failed to render" in "\n".join(texts)
+        assert "LATER_EXTRA_PANEL" in texts
+        render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert len(render_warnings) == 1
+        assert render_warnings[0].filename == __file__
+
+    def test_later_report_error_still_emits_the_held_warning(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match="later section failed"):
+                self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert len(render_warnings) == 1
+
+    def test_warning_as_error_does_not_replace_a_later_report_error(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(ValueError, match="later section failed"),
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+
+
 class TestExtraPanelFailureName(unittest.TestCase):
     """The failure pane for an ``extra_panels`` entry reads ``__name__`` before ``repr``."""
 

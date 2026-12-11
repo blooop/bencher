@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import warnings
 from typing import TYPE_CHECKING, Any
@@ -130,6 +131,17 @@ class _HeldRenderFailures:
         held, self._held = self._held, []
         for w in held:
             warnings.warn(w.message, stacklevel=3)
+
+    def release_on_error(self) -> None:
+        """Emit the held warnings while an exception propagates.
+
+        A filter that turns a warning into an error must not replace that exception,
+        so such an error is suppressed and the caller re-raises the original.
+        """
+        held, self._held = self._held, []
+        for w in held:
+            with contextlib.suppress(Warning):
+                warnings.warn(w.message, stacklevel=3)
 
 
 class BenchResult(
@@ -570,6 +582,10 @@ class BenchResult(
         plot_cols.extend(self._regression_section())
 
         # --- Extra panels (user-injected) ---
+        # Held, not warned at once: under `-W error` an immediate warning would stop
+        # the panels after a failed one and every report section below. Released at
+        # the end, once the whole report is built.
+        failures = _HeldRenderFailures()
         if extra_panels:
             for ep in extra_panels:
                 try:
@@ -582,92 +598,95 @@ class BenchResult(
                     else:
                         plot_cols.append(ep)
                 except Exception as exc:  # noqa: BLE001 - a failed panel shows as a pane
+                    plot_cols.append(failures.report(f"Extra panel '{_callback_name(ep)}'", exc))
+
+        try:
+            # --- The sample itself: rerun viewer, images, videos ---
+            # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
+            # to_auto: both of those sections are derived from the samples, so on a sweep
+            # whose subject is a per-sample recording they cannot be the first thing the
+            # reader meets. Plugin priority cannot reach this -- it orders one to_auto call,
+            # and this is section composition a level up. Below the regression report and
+            # extra_panels on purpose: regression is a warning, extra_panels is the caller's
+            # own injection, and both outrank a default layout.
+            pane_group = self._pane_group_section(kwargs)
+            plot_cols.extend(pane_group)
+
+            # --- Dimension aggregation (orthogonal to over_time) ---
+            # numeric_only excludes the pane group, so the aggregate call needs no change
+            # to avoid drawing the viewer a second time here.
+            if self.bench_cfg.agg_over_dims and self.bench_cfg.show_aggregate_plots:
+                dims = ", ".join(self.bench_cfg.agg_over_dims)
+                all_input_names = {iv.name for iv in self.bench_cfg.input_vars}
+                agg_set = set(self.bench_cfg.agg_over_dims)
+                fully_aggregated = all_input_names <= agg_set
+                if fully_aggregated and not self.bench_cfg.over_time:
+                    # All input dims collapsed, no over_time: scalar summary table.
                     plot_cols.append(
-                        report_render_failure(f"Extra panel '{_callback_name(ep)}'", exc)
+                        pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
+                    )
+                    plot_cols.append(self._scalar_aggregate_summary())
+                else:
+                    # Partial aggregation (or full with over_time): let to_auto pick
+                    # the right plotter for the remaining dims.
+                    plot_cols.append(
+                        pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
+                    )
+                    agg_kwargs = {
+                        k: v for k, v in kwargs.items() if k not in ("agg_over_dims", "agg_fn")
+                    }
+                    plot_cols.append(
+                        self.to_auto(
+                            numeric_only=True,
+                            agg_over_dims=self.bench_cfg.agg_over_dims,
+                            agg_fn=self.bench_cfg.agg_fn,
+                            **agg_kwargs,
+                        )
                     )
 
-        # --- The sample itself: rerun viewer, images, videos ---
-        # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
-        # to_auto: both of those sections are derived from the samples, so on a sweep
-        # whose subject is a per-sample recording they cannot be the first thing the
-        # reader meets. Plugin priority cannot reach this -- it orders one to_auto call,
-        # and this is section composition a level up. Below the regression report and
-        # extra_panels on purpose: regression is a warning, extra_panels is the caller's
-        # own injection, and both outrank a default layout.
-        pane_group = self._pane_group_section(kwargs)
-        plot_cols.extend(pane_group)
-
-        # --- Dimension aggregation (orthogonal to over_time) ---
-        # numeric_only excludes the pane group, so the aggregate call needs no change
-        # to avoid drawing the viewer a second time here.
-        if self.bench_cfg.agg_over_dims and self.bench_cfg.show_aggregate_plots:
-            dims = ", ".join(self.bench_cfg.agg_over_dims)
-            all_input_names = {iv.name for iv in self.bench_cfg.input_vars}
-            agg_set = set(self.bench_cfg.agg_over_dims)
-            fully_aggregated = all_input_names <= agg_set
-            if fully_aggregated and not self.bench_cfg.over_time:
-                # All input dims collapsed, no over_time: scalar summary table.
-                plot_cols.append(
-                    pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
-                )
-                plot_cols.append(self._scalar_aggregate_summary())
-            else:
-                # Partial aggregation (or full with over_time): let to_auto pick
-                # the right plotter for the remaining dims.
-                plot_cols.append(
-                    pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
-                )
-                agg_kwargs = {
-                    k: v for k, v in kwargs.items() if k not in ("agg_over_dims", "agg_fn")
-                }
-                plot_cols.append(
-                    self.to_auto(
-                        numeric_only=True,
-                        agg_over_dims=self.bench_cfg.agg_over_dims,
-                        agg_fn=self.bench_cfg.agg_fn,
-                        **agg_kwargs,
+            # --- Over-time band plot (orthogonal to dimension aggregation) ---
+            if (
+                self.bench_cfg.over_time
+                and "over_time" in self.ds.dims
+                and self.ds.sizes["over_time"] > 1
+                and self.bench_cfg.input_vars
+            ):
+                input_names = [iv.name for iv in self.bench_cfg.input_vars]
+                # Every band can be suppressed (a regression overlay above already
+                # shows that variable's history), and appending the heading first
+                # left it stranded over nothing. Build the bands, then decide.
+                bands = self.to(BandResult, aggregate=input_names)
+                if bands is not None:
+                    plot_cols.append(
+                        pn.pane.Markdown(
+                            "### Over Time\nPercentile bands across all input dimensions over time"
+                        )
                     )
-                )
+                    plot_cols.append(bands)
 
-        # --- Over-time band plot (orthogonal to dimension aggregation) ---
-        if (
-            self.bench_cfg.over_time
-            and "over_time" in self.ds.dims
-            and self.ds.sizes["over_time"] > 1
-            and self.bench_cfg.input_vars
-        ):
-            input_names = [iv.name for iv in self.bench_cfg.input_vars]
-            # Every band can be suppressed (a regression overlay above already
-            # shows that variable's history), and appending the heading first
-            # left it stranded over nothing. Build the bands, then decide.
-            bands = self.to(BandResult, aggregate=input_names)
-            if bands is not None:
-                plot_cols.append(
-                    pn.pane.Markdown(
-                        "### Over Time\nPercentile bands across all input dimensions over time"
-                    )
-                )
-                plot_cols.append(bands)
-
-        kwargs.setdefault("pane_layout", self.bench_cfg.pane_layout)
-        # The configured backend is a *preference*, so it belongs in selection rather
-        # than in a separate callback list: chart types the backend implements render
-        # through it, the rest keep their best other implementation. Without this,
-        # `backend="rerun"` only took effect on sweeps that had no plot callbacks of
-        # their own, which made it look like a different report rather than a swap.
-        kwargs.setdefault("backend", self.bench_cfg.backend)
-        # The pane group has its own section above, so the grid is charts only. Merged
-        # with whatever the caller asked to remove rather than replacing it.
-        remove_plots = [*(listify(kwargs.get("remove_plots")) or [])]
-        if PANES_PLUGIN_NAME not in remove_plots:
-            remove_plots.append(PANES_PLUGIN_NAME)
-        kwargs["remove_plots"] = remove_plots
-        grid = self.to_auto(**kwargs)
-        # "No Plotters" still belongs on a sweep nothing can draw, but not when the one
-        # thing that drew is the pane group already shown above.
-        if not (pane_group and _says_nothing_to_show(grid)):
-            plot_cols.append(grid)
-        plot_cols.append(self.bench_cfg.to_post_description())
+            kwargs.setdefault("pane_layout", self.bench_cfg.pane_layout)
+            # The configured backend is a *preference*, so it belongs in selection rather
+            # than in a separate callback list: chart types the backend implements render
+            # through it, the rest keep their best other implementation. Without this,
+            # `backend="rerun"` only took effect on sweeps that had no plot callbacks of
+            # their own, which made it look like a different report rather than a swap.
+            kwargs.setdefault("backend", self.bench_cfg.backend)
+            # The pane group has its own section above, so the grid is charts only. Merged
+            # with whatever the caller asked to remove rather than replacing it.
+            remove_plots = [*(listify(kwargs.get("remove_plots")) or [])]
+            if PANES_PLUGIN_NAME not in remove_plots:
+                remove_plots.append(PANES_PLUGIN_NAME)
+            kwargs["remove_plots"] = remove_plots
+            grid = self.to_auto(**kwargs)
+            # "No Plotters" still belongs on a sweep nothing can draw, but not when the one
+            # thing that drew is the pane group already shown above.
+            if not (pane_group and _says_nothing_to_show(grid)):
+                plot_cols.append(grid)
+            plot_cols.append(self.bench_cfg.to_post_description())
+        except BaseException:
+            failures.release_on_error()
+            raise
+        failures.release()
         return plot_cols
 
     def _pane_group_section(self, kwargs: dict[str, Any]) -> list[pn.viewable.Viewable]:
