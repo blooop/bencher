@@ -9,7 +9,7 @@ import bencher as bn
 
 
 class CloseSweep(bn.ParametrizedSweep):
-    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=3)
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
     out = bn.ResultFloat()
 
     def benchmark(self):
@@ -17,7 +17,7 @@ class CloseSweep(bn.ParametrizedSweep):
 
 
 class FailingSweep(bn.ParametrizedSweep):
-    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=2)
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
     out = bn.ResultFloat()
 
     def benchmark(self):
@@ -30,17 +30,28 @@ def _resource_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
 
 def test_two_sweeps_on_one_bench_leave_no_open_database(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    run_cfg = bn.BenchRunCfg(cache_results=True, auto_plot=False)
+    run_cfg = bn.BenchRunCfg(cache_results=True, auto_plot=False, subsampling_divisions=3)
+    # Count benchmark calls from the outside, so the benchmark itself stays pure.
+    calls = []
+    real_benchmark = CloseSweep.benchmark
+
+    def _counting_benchmark(self):
+        calls.append(self.x)
+        real_benchmark(self)
+
+    monkeypatch.setattr(CloseSweep, "benchmark", _counting_benchmark)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = CloseSweep().to_bench(run_cfg)
         first = bench.plot_sweep("close_twice")
         assert bench._collector._benchmark_cache is None
-        assert bench._collector._history_cache is None
+        assert len(calls) == 3
 
-        # The second sweep on the same Bench reopens the cache and reads the first result.
+        # The second sweep on the same Bench reopens the cache and reads the first
+        # result: the benchmark does not run again.
         second = bench.plot_sweep("close_twice")
         assert bench._collector._benchmark_cache is None
+        assert len(calls) == 3
         assert second.ds["out"].values.tolist() == first.ds["out"].values.tolist()
 
         del bench, first, second
@@ -50,16 +61,52 @@ def test_two_sweeps_on_one_bench_leave_no_open_database(tmp_path, monkeypatch) -
 
 def test_failed_sweep_closes_collector_caches(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    bench = FailingSweep().to_bench(bn.BenchRunCfg(cache_results=True, auto_plot=False))
+    run_cfg = bn.BenchRunCfg(cache_results=True, auto_plot=False, subsampling_divisions=2)
+    bench = FailingSweep().to_bench(run_cfg)
     with pytest.raises(RuntimeError, match="benchmark failed"):
         bench.plot_sweep("close_on_error")
     assert bench._collector._benchmark_cache is None
+
+
+def test_sweep_that_fails_after_history_load_closes_the_history_cache(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(over_time=True, auto_plot=False, subsampling_divisions=2)
+    bench = CloseSweep().to_bench(run_cfg)
+    opened = []
+    closed = []
+    real_get_history_cache = bench._collector.get_history_cache
+
+    def _get_history_cache():
+        cache = real_get_history_cache()
+        if cache not in opened:
+            opened.append(cache)
+            real_close = cache.close
+
+            def _close():
+                closed.append(cache)
+                real_close()
+
+            cache.close = _close
+        return cache
+
+    def _fail_after_history(*_args, **_kwargs):
+        raise RuntimeError("failed after history load")
+
+    monkeypatch.setattr(bench._collector, "get_history_cache", _get_history_cache)
+    # report_results runs after load_history_cache, so the history cache is open here.
+    monkeypatch.setattr(bench, "report_results", _fail_after_history)
+    with pytest.raises(RuntimeError, match="failed after history load"):
+        bench.plot_sweep("close_history_on_error")
+    assert opened, "the sweep must open the history cache before it fails"
+    assert closed == opened, "the sweep must close the history cache it opened"
     assert bench._collector._history_cache is None
 
 
 def test_over_time_sweeps_close_the_history_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    run_cfg = bn.BenchRunCfg(over_time=True, auto_plot=False)
+    run_cfg = bn.BenchRunCfg(over_time=True, auto_plot=False, subsampling_divisions=3)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = CloseSweep().to_bench(run_cfg)
