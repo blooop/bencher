@@ -673,6 +673,20 @@ def test_a_clear_move_whose_size_is_unclear_has_its_own_word():
     assert 0 < cells[1]["ci_low"] < 1.0 < cells[1]["ci_high"]
 
 
+def test_a_clear_small_move_on_the_good_side_is_unchanged():
+    # -8% on a minimized metric: regression detection lists an unclear size only on
+    # the bad side, so the mirror of the +8% cell above is unchanged, not unclear.
+    cand = [[10.0, 10.1, 9.9], [9.2, 9.21, 9.19], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "unchanged"
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+
+
 def test_compare_cells_say_their_interval_uses_repeat_noise_only():
     # Compare has one run on each side, so there is no estimate of the run-to-run noise.
     cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]

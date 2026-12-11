@@ -21,17 +21,25 @@ if TYPE_CHECKING:
     from bencher.scorecard.config import ScorecardConfig
 
 
-def _by_variable(results: list[dict]) -> dict[str, dict]:
-    """One regression record per variable: the first, or the first that regressed.
+def _rank(r: dict) -> int:
+    """2 for a regression that blocks, 1 for one on a young baseline, 0 for none."""
+    if not r.get("regressed"):
+        return 0
+    return 1 if r.get("young_baseline") else 2
 
-    A variable has one record for the grid mean, then one for each cell that
-    regressed (``cell`` names it). A regressed cell under a clean grid mean must
-    still show as regressed.
+
+def _by_variable(results: list[dict]) -> dict[str, dict]:
+    """One regression record per variable: the first of the highest rank (:func:`_rank`).
+
+    A variable has one record for each check on the grid mean, then one for each
+    cell that regressed (``cell`` names it). A regressed cell under a clean grid
+    mean must still show as regressed, and a regression that blocks must show over
+    one on a young baseline, which only notifies.
     """
     out: dict[str, dict] = {}
     for r in results:
         current = out.get(r["variable"])
-        if current is None or (r.get("regressed") and not current.get("regressed")):
+        if current is None or _rank(r) > _rank(current):
             out[r["variable"]] = r
     return out
 

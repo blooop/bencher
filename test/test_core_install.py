@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import pickle
+import re
 import subprocess
 import sys
 import textwrap
@@ -32,6 +34,7 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+import bencher as bn
 from bencher.optional_deps import FULL_INSTALL_COMMAND, HEAVY_PACKAGES
 
 HEAVY = tuple(sorted(HEAVY_PACKAGES))
@@ -408,3 +411,298 @@ def test_every_package_a_core_import_needs_is_declared(tmp_path, core_env):
         if not {canonicalize_name(d) for d in dists} & closure
     }
     assert not undeclared, f"declare these in [project].dependencies: {undeclared}"
+
+
+REPORT_PROBE = textwrap.dedent(
+    """
+    import sys
+
+    import bencher as bn
+
+
+    class Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            print("WORKER-CALL", file=sys.stderr, flush=True)
+            self.y = self.x
+
+
+    def example(run_cfg=None):
+        bench = bn.Bench("core_report", Cfg(), run_cfg=run_cfg)
+        bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+        return bench
+
+
+    results = bn.run(example, {kwargs})
+    print(f"RESULTS={{len(results)}}", file=sys.stderr)
+    """
+)
+
+# A run that only shows the report: the display is skipped, and the results come back.
+SHOW_ONLY = [
+    "save=False, show='html'",
+    # bn.run shows by default.
+    "",
+    # bn.run shows after the sampling context exits, outside BenchRunner.run.
+    "show='html', sampling_context=__import__('contextlib').nullcontext()",
+    # A progressive run shows once per level; it still logs one line.
+    "repeats=1, max_repeats=2, subsampling_divisions=1, max_subsampling_divisions=2",
+    # grouped lays the benchmarks out on one report page.
+    "grouped=True",
+]
+
+# A run that asks to keep the report: the error comes before the first sample.
+KEEP_REPORT = [
+    ("save=True, show=False", "save=False"),
+    ("save=True, show='html', sampling_context=__import__('contextlib').nullcontext()", "save"),
+    # The complete report for report_directory or publication is an HTML report too.
+    ("save=False, show=False, report_directory='complete'", "report_directory"),
+    # publish renders the report too, for a publisher callback and for GitHub Pages.
+    (
+        "save=False, show=False, publish=True, publisher=lambda branch: ('remote', 'url')",
+        "publish=False",
+    ),
+]
+
+
+@pytest.mark.parametrize("kwargs", SHOW_ONLY)
+def test_a_light_install_skips_the_show_with_one_line_and_returns_the_results(
+    tmp_path, core_env, kwargs
+):
+    """The show is display only: one log line, no error, and the samples come back."""
+    # BROWSER=true: should the run get as far as opening a browser, it opens none.
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    assert proc.returncode == 0, proc.stderr
+    (count,) = re.findall(r"RESULTS=(\d+)", proc.stderr)
+    assert int(count) > 0, proc.stderr
+    assert proc.stderr.count(f"report needs `{FULL_INSTALL_COMMAND}`") == 1, proc.stderr
+    assert proc.stderr.index("report needs") < proc.stderr.index("WORKER-CALL"), proc.stderr
+
+
+@pytest.mark.parametrize(("kwargs", "option"), KEEP_REPORT)
+def test_a_light_install_stops_a_run_that_keeps_the_report_before_the_sweep(
+    tmp_path, core_env, kwargs, option
+):
+    """Save, publish and export keep their error, but it comes before any sample."""
+    env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
+    assert proc.returncode != 0, proc.stderr
+    assert "WORKER-CALL" not in proc.stderr, proc.stderr
+    (error,) = [line for line in proc.stderr.splitlines() if ".FullInstallRequiredError: " in line]
+    assert f"report needs `{FULL_INSTALL_COMMAND}`" in error, error
+    assert "Nothing was sampled" in error, error
+    assert option in error, error
+
+
+def test_a_publisher_object_does_not_stop_a_light_install_run(tmp_path, core_env):
+    """A Publisher's errors are logged and the run goes on, so it is no reason to stop."""
+    kwargs = (
+        "save=False, show=False, publish=True, "
+        "publisher=type('P', (), {'publish': lambda self, report: None})()"
+    )
+    proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, core_env)
+    assert proc.returncode == 0, proc.stderr
+    assert "RESULTS=1" in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "no_show"),
+    [
+        ("save=False, show=False", ""),
+        # bn.run shows by default; BENCHER_NO_SHOW=1 turns that off.
+        ("", "1"),
+        ("grouped=True, show=False", ""),
+    ],
+)
+def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env, kwargs, no_show):
+    probe = REPORT_PROBE.format(kwargs=kwargs)
+    proc = _run([sys.executable, "-c", probe], tmp_path, {**core_env, "BENCHER_NO_SHOW": no_show})
+    assert proc.returncode == 0, proc.stderr
+    assert "report needs" not in proc.stderr, proc.stderr
+
+
+def test_a_full_install_neither_skips_the_show_nor_stops_the_run(caplog):
+    from bencher.bench_runner import _light_install_skips_show
+
+    with caplog.at_level(logging.WARNING):
+        assert not _light_install_skips_show(save=True, show=True, export=True, publish=True)
+        assert not _light_install_skips_show(save=False, show=True)
+    assert "report needs" not in caplog.text
+
+
+OVER_TIME_PROBE = textwrap.dedent(
+    """
+    import sys
+
+    import bencher as bn
+
+
+    OFFSET = 0.0
+
+
+    class Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            print("WORKER-CALL", file=sys.stderr, flush=True)
+            self.y = self.x + OFFSET
+
+
+    bench = Cfg().to_bench()
+    for i in range(6):
+        # The last run steps up, so the step test must fire on it.
+        OFFSET = 10.0 if i == 5 else 0.0
+        run_cfg = bn.BenchRunCfg(
+            over_time=True, regression_detection=True, clear_history=i == 0, auto_plot=False
+        )
+        res = bench.plot_sweep(run_cfg=run_cfg)
+        for r in res.regression_report.results:
+            print(f"RUN={i + 1} {r.method} {r.details}", file=sys.stderr)
+    print("DONE", file=sys.stderr)
+    """
+)
+
+
+def test_a_light_install_checks_over_time_regressions_without_scipy(tmp_path, core_env):
+    """The adaptive method needs scipy only for its drift test: the step test still runs.
+
+    From the fifth run the history is long enough for the adaptive method, which used to
+    import scipy after the sweep and raise, so the run's samples were lost.
+    """
+    proc = _run([sys.executable, "-c", OVER_TIME_PROBE], tmp_path, core_env)
+    assert proc.returncode == 0, proc.stderr
+    assert "DONE" in proc.stderr, proc.stderr
+    adaptive = [line for line in proc.stderr.splitlines() if " adaptive " in line]
+    assert adaptive, proc.stderr
+    assert all("drift=not checked" in line and "z_step=" in line for line in adaptive), adaptive
+    # The step test still judges the run: it fires on the step in the last run.
+    assert any(line.startswith("RUN=6 ") and "fired=step" in line for line in adaptive), adaptive
+    assert not any("fired=step" in line for line in adaptive if not line.startswith("RUN=6 "))
+    warning = "drift test only with scipy"
+    assert proc.stderr.count(warning) == 1, proc.stderr
+    assert proc.stderr.index(warning) < proc.stderr.index("WORKER-CALL"), proc.stderr
+
+
+def test_a_full_install_runs_the_adaptive_drift_test(caplog):
+    import numpy as np
+
+    import bencher as bn
+    from bencher.regression import detect_adaptive, warn_if_drift_test_unavailable
+
+    result = detect_adaptive("y", np.array([1.0, 1.1, 0.9, 1.0, 1.05]), np.array([1.0]))
+    assert result is not None
+    assert "z_drift=" in result.details
+    assert "not checked" not in result.details
+    with caplog.at_level(logging.WARNING):
+        warn_if_drift_test_unavailable(bn.BenchRunCfg(over_time=True, regression_detection=True))
+    assert "scipy" not in caplog.text
+
+
+def test_the_drift_check_adds_no_override_warning_on_a_full_install(caplog):
+    """The run already warns once about a bad override; the drift check must not repeat it."""
+    import bencher as bn
+    from bencher.regression import warn_if_drift_test_unavailable
+
+    run_cfg = bn.BenchRunCfg(
+        over_time=True,
+        regression_detection=True,
+        regression_method="percentage",
+        regression_overrides={"y": {"bogus": 1}},
+    )
+    with caplog.at_level(logging.WARNING):
+        warn_if_drift_test_unavailable(run_cfg)
+    assert caplog.text == ""
+
+
+@pytest.fixture(name="light_runner")
+def light_install_runner(monkeypatch):
+    """BenchRunner in this process, with the report packages marked as absent."""
+    from bencher import bench_runner
+
+    monkeypatch.setattr(bench_runner, "PLOTTING_INSTALLED", False)
+    monkeypatch.delenv("BENCHER_NO_SHOW", raising=False)
+    return bench_runner
+
+
+class _LightCfg(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+    y = bn.ResultFloat()
+
+    def benchmark(self):
+        self.y = self.x
+
+
+def _light_bench(name, nested=None):
+    import bencher as bn
+
+    def example(run_cfg=None):
+        if nested is not None:
+            nested()
+        bench = bn.Bench(name, _LightCfg(), run_cfg=run_cfg)
+        bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+        return bench
+
+    return example
+
+
+def test_a_nested_run_judges_its_own_show_not_the_outer_one(light_runner, caplog):
+    """An outer bn.run's show must not make a nested show=False run warn or stop."""
+    import contextlib
+
+    import bencher as bn
+
+    def inner():
+        bn.BenchRunner(_light_bench("inner_bench")).run(show=False, save=False)
+
+    outer = _light_bench("outer_bench", nested=inner)
+    with caplog.at_level(logging.WARNING):
+        bn.run(outer, show="html", sampling_context=contextlib.nullcontext(), cache_samples=False)
+    assert caplog.text.count("report needs") == 1, caplog.text
+
+
+def test_a_light_install_still_rejects_published_without_publish(light_runner):
+    """show='published' needs publish=True on every install, before the first sample."""
+    import bencher as bn
+
+    sampled = []
+
+    def example(run_cfg=None):
+        sampled.append(run_cfg)
+        return _light_bench("published_bench")(run_cfg)
+
+    with pytest.raises(ValueError, match="requires publish=True"):
+        bn.BenchRunner(example).run(show="published", publish=False, save=False)
+    assert sampled == []
+
+
+def _fail_scipy_import(monkeypatch, error):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _import(name, *args, **kwargs):
+        if name == "scipy" or name.startswith("scipy."):
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _import)
+
+
+def test_a_missing_scipy_only_skips_the_drift_test(monkeypatch):
+    from bencher.regression import drift_test_available
+
+    _fail_scipy_import(monkeypatch, ModuleNotFoundError("No module named 'scipy'", name="scipy"))
+    assert drift_test_available() is False
+
+
+def test_a_broken_scipy_raises_rather_than_skip_the_drift_test(monkeypatch):
+    """A scipy that is installed but fails to import is an error to show, not a light install."""
+    from bencher.regression import drift_test_available
+
+    _fail_scipy_import(monkeypatch, ImportError("libgfortran.so.5: cannot open shared object"))
+    with pytest.raises(ImportError, match="libgfortran"):
+        drift_test_available()

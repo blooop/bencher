@@ -595,6 +595,29 @@ def test_a_cell_whose_size_is_unclear_is_counted_and_named():
     assert "→ changed, size not clear (0 of 4 cells regressed)" in worst
 
 
+def test_a_cell_that_improved_by_an_unclear_size_does_not_hide_an_improvement():
+    # obj=a improves by 20%, past the margin; obj=b improves by 8%, an unclear size on
+    # the good side. Neither is a regression, so the metric reads improved.
+    Table.VALUES, Table._next = {(1, "a"): [8.0, 8.1, 7.9], (1, "b"): [9.2, 9.21, 9.19]}, {}
+    sides = []
+    for side in (0, 1):
+        bench = bn.Bench(f"table_good_unclear_{side}", Table())
+        sides.append(
+            bench.collect(
+                input_vars=["obj"],
+                result_vars=["cost"],
+                const_vars=[("side", side)],
+                run_cfg=bn.BenchRunCfg(repeats=3),
+            )
+        )
+        bench.close()
+    comparison = bn.compare_results(*sides)
+    (metric,) = comparison["metrics"]
+    assert metric["verdict"] == "improved"
+    assert metric["cells_size_unclear"] == 0
+    assert comparison["summary"]["changed, size not clear"] == 0
+
+
 class Pair(bn.ParametrizedSweep):
     """Two metrics on a 4-cell grid; ``cost`` samples come from ``VALUES[(side, obj)]``."""
 
