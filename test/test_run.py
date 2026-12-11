@@ -423,11 +423,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_optimise_without_optuna_stops_before_the_first_sample(monkeypatch):
+@pytest.mark.parametrize(
+    ("optuna", "plotting"),
+    [
+        (False, True),
+        # optuna added to a light install: the optimise step still writes report panes.
+        (True, False),
+    ],
+)
+def test_optimise_without_optuna_stops_before_the_first_sample(monkeypatch, optuna, plotting):
     import bencher as bn
     from bencher import optional_deps
 
-    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", False)
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", optuna)
+    monkeypatch.setattr(optional_deps, "PLOTTING_INSTALLED", plotting)
     sampled = []
 
     class _Cfg(bn.ParametrizedSweep):

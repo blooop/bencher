@@ -207,19 +207,16 @@ def run(
 
     # Wrap target to add optimisation analysis from sweep results
     if optimise > 0:
-        from bencher.optional_deps import (
-            FULL_INSTALL_COMMAND,
-            OPTUNA_INSTALLED,
-            FullInstallRequiredError,
-        )
+        from bencher import optional_deps
 
-        if not OPTUNA_INSTALLED:
+        # The optimise step adds its plots to the report, so it needs panel too.
+        if not (optional_deps.OPTUNA_INSTALLED and optional_deps.PLOTTING_INSTALLED):
             # Raise here, before any sample: after the sweep the samples would be lost.
-            raise FullInstallRequiredError(
-                f"bencher: optimise={optimise} needs optuna, and optuna needs "
-                f"`{FULL_INSTALL_COMMAND}`. Nothing was sampled. To run on this light "
-                "install, use optimise=0.",
-                name="optuna",
+            raise optional_deps.FullInstallRequiredError(
+                f"bencher: optimise={optimise} needs optuna and the report packages, and "
+                f"they need `{optional_deps.FULL_INSTALL_COMMAND}`. Nothing was sampled. "
+                "To run on this light install, use optimise=0.",
+                name="optuna" if not optional_deps.OPTUNA_INSTALLED else "panel",
             )
         _original_target = target
 
