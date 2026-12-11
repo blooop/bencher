@@ -221,3 +221,16 @@ def test_a_point_after_a_new_points_list_is_still_judged():
     report = detect_regressions(ds, _Cfg(), _RunCfg())
     cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
     assert cells == [{"point": _label(POINTS[2])}]
+
+
+def test_compare_of_points_lists_over_other_inputs_is_not_comparable():
+    # One side sets only a, the other a and b: the labels name other inputs, so no
+    # point is shared, and the compare must not pass with no metric at all.
+    random.seed(16)
+    base = _run([{"a": 0.1}, {"a": 0.3}], {})
+    cand = _run(POINTS[:2], {})
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert (metric["verdict"], metric["regressed"]) == ("not comparable", False)
+    assert metric["reason"] == "no shared point"
+    assert comparison["summary"]["not comparable"] == 1

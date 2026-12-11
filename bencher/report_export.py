@@ -430,7 +430,7 @@ def compare_results(
     if _grid_against_points(base_ds, cand_ds):
         # A grid and a points list cannot be stacked on one axis: no verdict.
         apart_reason = _GRID_AGAINST_POINTS
-    else:
+    if apart_reason is None:
         # Keep each point's input coords one-dimensional, so the detector sees the
         # points dims.
         combined = _concat_keep_dim_coords(base_pts, cand_pts)
