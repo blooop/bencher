@@ -10,6 +10,7 @@ from bencher.variables.inputs import (
     EnumSweep,
     FloatSweep,
     IntSweep,
+    PointsSweep,
     StringSweep,
     YamlSweep,
 )
@@ -99,7 +100,7 @@ class PltCntCfg(param.Parameterized):
 
         for iv in bench_cfg.input_vars:
             is_float = isinstance(iv, (IntSweep, FloatSweep, *TIME_TYPES))
-            is_cat = isinstance(iv, (EnumSweep, BoolSweep, StringSweep, YamlSweep))
+            is_cat = isinstance(iv, (EnumSweep, BoolSweep, StringSweep, YamlSweep, PointsSweep))
             if not (is_float or is_cat):
                 raise ValueError(f"No rule for type {type(iv)}")
             # An input that took one value is not an axis: every reduction in

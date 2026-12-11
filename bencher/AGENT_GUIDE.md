@@ -35,6 +35,23 @@ For other shapes:
   runs an Optuna study with no grid and returns an `OptimizeResult`: `best_params` and
   `best_value` for one objective, `best_trials` for two or more. It needs `pip install "holobench[full]"` and a result variable with
   `direction=bn.OptDir.minimize` or `maximize`.
+- You chose the points yourself (a refine step, a re-measure of candidates, points from
+  another optimiser): `bn.PointsSweep` runs a list of points instead of a grid.
+
+  ```python
+  candidates = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
+  res = bench.plot_sweep(
+      "confirm candidates",
+      input_vars=[bn.PointsSweep(candidates)],
+      result_vars=["time"],
+      run_cfg=bn.BenchRunCfg(repeats=35, cache_samples=True),
+  )
+  ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
+  ```
+
+  Choose the points with your own tools, then run them through a points sweep to keep
+  repeats, cache and history. Plots show each point as one category (the chart type
+  depends on the result type and the repeats); for a custom plot read `res.to_xarray()`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
   `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
@@ -88,7 +105,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   waits for Enter.
 - Set `repeats` for a function with noise: `bn.run(example_fn, repeats=5, show=False)`.
   One sample is not a result.
-- Make each independent parameter its own sweep variable; bencher builds the grid.
+- Make each independent parameter its own sweep variable, unless you run a list of chosen
+  points; bencher builds the grid.
 - For history and regression checks, keep each run on the same history:
   `bn.run(example_fn, repeats=5, over_time=True, show=False,
   run_cfg=bn.BenchRunCfg(regression_detection=True))`.

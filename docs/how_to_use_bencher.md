@@ -95,6 +95,48 @@ Use `IntSweep(bounds=(0, N))` when 0 means "feature absent" and 1+ controls magn
 [Sampling Strategies gallery](reference/meta/sampling/index) for examples of how different
 sweep types produce different sample distributions.
 
+### Points you choose: `bn.PointsSweep`
+
+A grid is the wrong shape when you already know which points to run: a refine step around
+the best cell, a re-measure of a few candidates, or points that another optimiser picked.
+`bn.PointsSweep` takes a list of dicts, one per point, and goes in `input_vars` beside the
+other sweep types:
+
+```python
+candidates = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
+res = bench.plot_sweep(
+    "confirm candidates",
+    input_vars=[bn.PointsSweep(candidates)],
+    result_vars=["time"],
+    run_cfg=bn.BenchRunCfg(repeats=35, cache_samples=True),
+)
+ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
+```
+
+- The sweep is one dimension, `point`. Its coordinate is a label per point
+  (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
+  The label lists the inputs sorted by name, so it does not depend on the key order of
+  the dicts. The coordinates keep the key order of the first point.
+- The worker receives the real inputs. The sample cache is keyed on them, so two lists
+  share the points they have in common. A grid shares entries with a points sweep only
+  when the grid gives the worker Python scalars: `bn.sweep("a", [0.1])` with a list, or an
+  `IntSweep`, `StringSweep` or `BoolSweep`. A `FloatSweep` grid from its bounds (or
+  `bn.sweep` with a numpy array) gives numpy floats, and those key apart, so the points
+  run again. `bencher compare` pairs points by their inputs and lists the others as left out.
+- Every point has the same keys. Each key must be an input of the worker class, and must
+  not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
+  use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
+- A point is identified by its exact values: `0.1 + 0.2` and `0.3` are two points.
+- `samples_per_var` and `subsampling_divisions` never drop a point, and `bench.optimize`
+  does not accept a points sweep as a search variable.
+- A points sweep may sit beside grid dims: `input_vars=[bn.PointsSweep(pts), "mode"]`
+  runs `points x mode x repeat`.
+- Plots are categorical: each point is one category (the chart type depends on the
+  result type and the repeats). For a line or a surface over the real inputs, read
+  `res.to_xarray()` and plot it yourself.
+- A points sweep takes no `samples`, and its name may not be `repeat`, `over_time` or
+  `time_event`. A point from `get_optimal_inputs` can go back in as a constant.
+
 ## The Subsampling Divisions System
 
 Instead of specifying `samples` on each sweep variable, you can use the `subsampling_divisions`

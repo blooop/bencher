@@ -126,6 +126,9 @@ def test_failed_sweep_then_clear_all_then_a_good_sweep_recomputes(
         cache_size=cache_size,
         executor=executor,
     )
+    # Collect what earlier tests left first: a connection they did not close would
+    # otherwise warn inside the block below and count as a leak of this test.
+    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         (tmp_path / FAIL_MARKER).touch()
