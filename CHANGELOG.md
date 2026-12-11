@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Regression detection checks each cell of the input grid**, as well as the grid mean.
   A large move in one cell barely moves the mean.
 - The word **"changed, size not clear"**: the interval of a cell clears 0 on the bad
-  side, but its mean does not clear the margin. The summary lists the cell, and
+  side and reaches past the margin, but its mean does not clear the margin. (A cell
+  whose whole interval lies between 0 and the margin is not listed.) The summary lists the cell, and
   `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
   not a regression and never fails a run.
 - `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a

@@ -168,11 +168,22 @@ class RegressionResult:
         if self.young_baseline:
             out["young_baseline"] = True
         if self.cell is not None:
-            out["cell"] = dict(self.cell)
+            out["cell"] = {k: _json_coord(v) for k, v in self.cell.items()}
         if self.size_unclear:
             out["size_unclear"] = True
             out["verdict"] = _CHANGED_SIZE_NOT_CLEAR
         return out
+
+
+def _json_coord(value: Any) -> Any:
+    """A cell coordinate as strict JSON: a non-finite float is null, a date is ISO text."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return _finite_or_none(value)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
 
 
 @dataclass
@@ -1699,9 +1710,10 @@ def _check_cells(
     even when each run moves by an offset. With fewer runs only the repeat noise is
     known and the cell's text says "repeat noise only": an offset can then alarm.
 
-    A cell whose interval clears 0 on the bad side while no check fires on its mean
-    (the move may or may not pass the margin) is listed with ``size_unclear``:
-    "changed, size not clear". It is not a regression and never fails a run.
+    A cell whose interval clears 0 on the bad side and reaches past the margin, while
+    no check fires on its mean, is listed with ``size_unclear``: "changed, size not
+    clear". It is not a regression and never fails a run. A cell whose whole interval
+    lies between 0 and the margin is a clear move under the margin: it is not listed.
     """
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
     if not input_dims:  # one cell is the pooled result

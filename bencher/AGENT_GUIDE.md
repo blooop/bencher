@@ -82,8 +82,9 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   A cell with one sample on each side is not judged; the grid-mean result's `details`
   gives the count. The summary names a regressed cell:
   `cost @ obj=mug, speed=2: +14.72% change (baseline=12.01, current=13.78, method=percentage, threshold=±10%)`.
-  A cell whose interval clears 0 but whose mean does not clear the margin reads
-  "changed, size not clear": it is listed, and it is not a regression.
+  A cell whose interval clears 0 and reaches past the margin, but whose mean does not
+  clear the margin, reads "changed, size not clear": it is listed, and it is not a
+  regression. A cell whose whole interval lies between 0 and the margin is not listed.
   With `regression_fail=True`, one regressed cell fails the run.
 
 `bencher guide` prints this file.
