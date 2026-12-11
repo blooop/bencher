@@ -1703,7 +1703,7 @@ def _check_cells(
     "changed, size not clear". It is not a regression and never fails a run.
     """
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
-    if not input_dims:  # one cell is the pooled result
+    if not input_dims or da.size == 0:  # one cell is the pooled result, or no cell
         return [], 0
     stacked = da.stack(_cell=input_dims)
     order = ["_cell", "over_time", *(d for d in stacked.dims if d not in ("_cell", "over_time"))]
@@ -1856,6 +1856,65 @@ def _history_points_since_birth(dataset: xr.Dataset, da: xr.DataArray) -> int:
     return max(n_time - start - 1, 0)
 
 
+def _check_pooled(
+    da: xr.DataArray,
+    current_clean: np.ndarray,
+    checks: dict[str, float],
+    *,
+    var_name: str,
+    direction: OptDir,
+    is_override: bool,
+    dual_band_percentage: float,
+    time_coord: np.ndarray,
+    young: bool,
+) -> list[RegressionResult]:
+    """Run each check on the grid mean of *da*; *current_clean* is its current samples."""
+    out: list[RegressionResult] = []
+    current_mean_scalar = np.array([float(da.isel(over_time=-1).mean(skipna=True).values)])
+
+    # History arrays are only needed by history-based checks; a spec of
+    # hard limits alone skips the (growing) history aggregation.
+    if any(m not in _HISTORY_FREE_METHODS for m in checks):
+        historical_clean = _clean_1d(da.isel(over_time=slice(None, -1)).values)
+        time_means_arr, hist_samples_flat, hist_x_flat = _compute_history_arrays(da)
+        history_available = time_means_arr is not None and len(historical_clean) > 0
+    else:
+        historical_clean = np.array([])
+        time_means_arr = hist_samples_flat = hist_x_flat = None
+        history_available = False
+
+    for check_method, threshold in checks.items():
+        with_history = check_method not in _HISTORY_FREE_METHODS
+        # History-free checks run from the first recording; the rest need a baseline.
+        if with_history and not history_available:
+            continue
+        result = _run_check(
+            check_method,
+            threshold,
+            var_name=var_name,
+            direction=direction,
+            current_mean_scalar=current_mean_scalar,
+            time_means_arr=time_means_arr,
+            historical_clean=historical_clean,
+            dual_band_percentage=dual_band_percentage,
+            allow_sparse_fallback=not is_override,
+        )
+        if result is None:
+            continue
+        # History-free checks (hard limits) gate regardless of baseline age.
+        result.young_baseline = with_history and young
+        _attach_plot_metadata(
+            result,
+            time_coord=time_coord,
+            current_samples=current_clean,
+            time_means=time_means_arr if with_history else None,
+            hist_samples_flat=hist_samples_flat if with_history else None,
+            hist_x_flat=hist_x_flat if with_history else None,
+        )
+        out.append(result)
+    return out
+
+
 def detect_regressions(
     dataset: xr.Dataset, bench_cfg: BenchCfg, run_cfg: BenchRunCfg
 ) -> RegressionReport:
@@ -1956,53 +2015,24 @@ def detect_regressions(
         min_history = min_history_overrides.get(var_name, default_min_history)
         history_points = _history_points_since_birth(dataset, da)
 
-        # Split: historical = all but last, current = last
+        # Split: historical = all but last, current = last. The grid mean can be
+        # empty while a point still has a value (no point is in every run after a
+        # new points list); the check of each cell below still runs.
         current_clean = _clean_1d(da.isel(over_time=-1).values)
-        if len(current_clean) == 0:
-            continue
-
-        current_mean_scalar = np.array([float(da.isel(over_time=-1).mean(skipna=True).values)])
-
-        # History arrays are only needed by history-based checks; a spec of
-        # hard limits alone skips the (growing) history aggregation.
-        if any(m not in _HISTORY_FREE_METHODS for m in checks):
-            historical_clean = _clean_1d(da.isel(over_time=slice(None, -1)).values)
-            time_means_arr, hist_samples_flat, hist_x_flat = _compute_history_arrays(da)
-            history_available = time_means_arr is not None and len(historical_clean) > 0
-        else:
-            historical_clean = np.array([])
-            time_means_arr = hist_samples_flat = hist_x_flat = None
-            history_available = False
-
-        for check_method, threshold in checks.items():
-            with_history = check_method not in _HISTORY_FREE_METHODS
-            # History-free checks run from the first recording; the rest need a baseline.
-            if with_history and not history_available:
-                continue
-            result = _run_check(
-                check_method,
-                threshold,
-                var_name=var_name,
-                direction=direction,
-                current_mean_scalar=current_mean_scalar,
-                time_means_arr=time_means_arr,
-                historical_clean=historical_clean,
-                dual_band_percentage=regression_percentage,
-                allow_sparse_fallback=not is_override,
+        if len(current_clean):
+            report.results.extend(
+                _check_pooled(
+                    da,
+                    current_clean,
+                    checks,
+                    var_name=var_name,
+                    direction=direction,
+                    is_override=is_override,
+                    dual_band_percentage=regression_percentage,
+                    time_coord=time_coord,
+                    young=history_points < min_history,
+                )
             )
-            if result is None:
-                continue
-            # History-free checks (hard limits) gate regardless of baseline age.
-            result.young_baseline = with_history and history_points < min_history
-            _attach_plot_metadata(
-                result,
-                time_coord=time_coord,
-                current_samples=current_clean,
-                time_means=time_means_arr if with_history else None,
-                hist_samples_flat=hist_samples_flat if with_history else None,
-                hist_x_flat=hist_x_flat if with_history else None,
-            )
-            report.results.append(result)
 
         # Each cell of the grid as well as the grid mean: a move in one cell barely
         # moves the mean. Only cells that regressed are listed, so a clean report
