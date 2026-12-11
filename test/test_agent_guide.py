@@ -128,3 +128,38 @@ def test_scorecard_finds_each_summary_path_the_guide_names(tmp_path):
     )
     found = {r["tag"] for r in discover_summaries(tmp_path, ScorecardConfig())}
     assert found == {"exported", "written"}
+
+
+def _guide_one_line() -> str:
+    return " ".join(_agent_guide().split())
+
+
+def test_every_bn_run_in_guide_returns_in_a_script():
+    """The default ``show=True`` waits for Enter, so a copied example must not use it."""
+    calls = re.findall(r"`(bn\.run\(.*?\))`", _guide_one_line())
+    calls = [c for c in calls if "..." not in c]  # an elided call is not an example
+    assert calls, "the guide has no bn.run example"
+    assert [c for c in calls if "show=False" not in c] == []
+
+
+def test_guide_names_the_optimize_field_for_each_study_kind():
+    """``best_params`` raises on a multi-objective study; the guide names ``best_trials``."""
+    from bencher.results.optimize_result import OptimizeResult
+
+    guide = _agent_guide()
+    for field in ("best_params", "best_value", "best_trials"):
+        assert f"`{field}`" in guide
+        assert hasattr(OptimizeResult, field)
+
+
+def test_guide_says_how_to_run_ab_on_a_new_bench_and_in_parallel():
+    guide = _guide_one_line()
+    assert "must exist on the base revision" in guide
+    assert "its own `--out`" in guide
+
+
+def test_guide_names_the_settings_that_keep_cache_and_history():
+    """``bn.run`` keeps no sample cache and no history by default."""
+    guide = _guide_one_line()
+    assert "`cache_samples=True`" in guide
+    assert "`over_time=True`" in guide
