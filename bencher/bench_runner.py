@@ -8,6 +8,7 @@ import tempfile
 import warnings
 import webbrowser
 from collections.abc import Callable
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,11 @@ from bencher.bench_report import BenchReport, GithubPagesCfg, Publisher
 from bencher.bencher import Bench
 from bencher.execution import execution_scope
 from bencher.launch_env import show_disabled_by_env
+from bencher.optional_deps import (
+    FULL_INSTALL_COMMAND,
+    PLOTTING_INSTALLED,
+    FullInstallRequiredError,
+)
 from bencher.publication_target import PublicationTarget, commit_frozen_report
 from bencher.utils import UNSET
 
@@ -77,6 +83,66 @@ class BenchableV2(Protocol):
 
 # Accept both versions during transition
 Benchable = BenchableV1 | BenchableV2
+
+
+# bn.run with a sampling_context shows the report only after BenchRunner.run returns.
+# It sets this to that show, so the light-install check in BenchRunner.run sees it too.
+# BenchRunner.run takes the value and clears it, so a nested run judges its own show.
+_show_after_run: ContextVar[bool | str | ShowMode | None] = ContextVar(
+    "_show_after_run", default=None
+)
+
+# What each request is, and the option that runs without it.
+_REPORT_REQUESTS = {
+    "save": "save=False",
+    "show": "show=False",
+    "publish": "publish=False",
+    "export": "no report_directory, BENCHER_REPORT_DIR or publication",
+}
+
+
+_TEXT_OUTPUT = "Text output works without it: bn.result_to_json() and `bencher compare`."
+
+
+def _light_install_skips_show(
+    *, save: bool, show: bool | str | ShowMode, export: bool = False, publish: bool = False
+) -> bool:
+    """Decide, before the sweep, what a light install does with the report a run asks for.
+
+    The HTML report needs panel. Showing it is display only, so a light install logs
+    one line and the run returns its results: returns True, and the caller drops the
+    show. Saving, publishing or exporting it (``report_directory`` and ``publication``
+    export the complete report) is output the caller asked to keep, so that raises
+    ``FullInstallRequiredError`` here, before any sample is taken -- never after the
+    sweep, where the samples would be lost.
+    """
+    if PLOTTING_INSTALLED:
+        return False
+    show_mode = ShowMode.NONE if show_disabled_by_env() else normalize_show(show)
+    wanted = {
+        "save": save,
+        "show": show_mode is not ShowMode.NONE,
+        "publish": publish,
+        "export": export,
+    }
+    asked = [verb for verb, is_wanted in wanted.items() if is_wanted]
+    if asked == ["show"]:
+        logger.warning(
+            "bencher: the HTML report needs `%s`, so this light install does not show it; "
+            "the run returns its results. %s",
+            FULL_INSTALL_COMMAND,
+            _TEXT_OUTPUT,
+        )
+        return True
+    if asked:
+        raise FullInstallRequiredError(
+            f"bencher: this run asks to {' and '.join(asked)} the HTML report, and the "
+            f"report needs `{FULL_INSTALL_COMMAND}`. Nothing was sampled. To run on this "
+            f"light install without the report, use "
+            f"{'; '.join(_REPORT_REQUESTS[verb] for verb in asked)}. {_TEXT_OUTPUT}",
+            name="panel",
+        )
+    return False
 
 
 class BenchRunner:
@@ -469,6 +535,30 @@ class BenchRunner:
             if report_directory is not None or publication is not None
             else None
         )
+        show_after_run = _show_after_run.get()
+        _show_after_run.set(None)
+        requested_show = show if show_after_run is None else show_after_run
+        if (
+            not show_disabled_by_env()
+            and normalize_show(requested_show) == "published"
+            and not publish
+        ):
+            # Checked before the sweep, so a light install that drops the show checks it too.
+            raise ValueError("show='published' requires publish=True")
+        if _light_install_skips_show(
+            save=save,
+            show=requested_show,
+            export=complete_report is not None,
+            # A Publisher's errors are logged and the run goes on (show_publish), so
+            # only the other publishers stop the run.
+            publish=publish
+            and self.publisher is not None
+            and not isinstance(self.publisher, Publisher),
+        ):
+            show = False
+        if not PLOTTING_INSTALLED:
+            # grouped only lays out the HTML report, which a light install does not build.
+            grouped = False
         for r in range(min_repeats, final_max_repeats + 1):
             for lvl in range(min_subsampling_divisions, final_max_subsampling_divisions + 1):
                 report_level = None
