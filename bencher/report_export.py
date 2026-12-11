@@ -24,6 +24,7 @@ comparison) leaves it alone, so a reader must tolerate keys it does not know.
 
 from __future__ import annotations
 
+import enum
 import json
 import warnings
 from pathlib import Path
@@ -32,7 +33,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import xarray as xr
 
-from bencher.change_stats import change_between, not_comparable
+from bencher.change_stats import (
+    _NOT_JUDGED,
+    IMPROVED,
+    REGRESSED,
+    _cell_changes,
+    change_between,
+    not_comparable,
+)
 from bencher.claims import evaluate_claim, outcome_to_dict
 from bencher.regression import (
     _finite_or_none,
@@ -41,7 +49,7 @@ from bencher.regression import (
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 # Re-exported: these lived here before bencher.verdict split them out.
-from bencher.verdict import _finite_value, _verdict
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
@@ -215,6 +223,46 @@ def _snapshot_ds(bench_res: BenchResult) -> xr.Dataset:
     return ds
 
 
+def _margin(reg: RegressionResult, run_cfg: BenchRunCfg) -> float:
+    """The equivalence margin in percent: the metric's own percentage threshold, or the run's."""
+    margin = _finite_value(reg.threshold) if reg.method == "percentage" else None
+    return float(run_cfg.regression_percentage) if margin is None else margin
+
+
+def _cells(
+    reg: RegressionResult,
+    base_ds: xr.Dataset,
+    cand_ds: xr.Dataset,
+    run_cfg: BenchRunCfg,
+    regressed_cells: list[dict],
+    unclear_cells: list[dict],
+) -> list[dict]:
+    """The metric's ``cells``: ``_cell_changes``, with the cells detection flagged.
+
+    Regression detection decides which cells regressed (it runs the metric's own
+    method). A cell it did not flag never reads ``regressed`` here, so the cells
+    shown always agree with the metric's verdict. A cell detection lists as
+    ``size_unclear`` reads ``changed, size not clear``.
+    """
+    if reg.variable not in base_ds or reg.variable not in cand_ds:
+        return []
+    cells = _cell_changes(
+        base_ds[reg.variable], cand_ds[reg.variable], reg.direction, _margin(reg, run_cfg)
+    )
+    for cell in cells:
+        # Detection keeps an input that one side swept at one value; the cell drops it.
+        def flagged(found: list[dict], cell: dict = cell) -> bool:
+            return any(all(r.get(k) == v for k, v in cell["inputs"].items()) for r in found)
+
+        if flagged(regressed_cells):
+            cell["verdict"] = REGRESSED
+        elif flagged(unclear_cells):
+            cell["verdict"] = _CHANGED_SIZE_NOT_CLEAR
+        elif cell["verdict"] == REGRESSED:
+            cell["verdict"] = "unchanged"
+    return cells
+
+
 def _change(
     reg: RegressionResult, base_ds: xr.Dataset, cand_ds: xr.Dataset, run_cfg: BenchRunCfg
 ) -> dict:
@@ -224,9 +272,7 @@ def _change(
     metric's own when its method is ``percentage`` (an override can set it),
     else ``run_cfg.regression_percentage``.
     """
-    margin = _finite_value(reg.threshold) if reg.method == "percentage" else None
-    if margin is None:
-        margin = float(run_cfg.regression_percentage)
+    margin = _margin(reg, run_cfg)
     if reg.variable not in base_ds or reg.variable not in cand_ds:
         return not_comparable("only one side measures it", margin)
     return change_between(base_ds[reg.variable], cand_ds[reg.variable], reg.direction, margin)
@@ -267,6 +313,20 @@ def compare_results(
         ``None`` when the baseline does not measure the metric. For a metric in
         ``metrics`` that the baseline measures, the entry repeats that metric's
         ``claim``.
+
+        ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
+        or any cell of the grid did (regression detection checks each cell); else
+        ``changed, size not clear`` when a cell's interval clears 0 on the bad side and
+        reaches past the margin while its mean does not pass it (not a regression: it never fails
+        a run); else ``improved`` when the mean or any cell improved; else
+        ``unchanged``. ``summary`` counts the metrics by verdict.
+        ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
+        each input cell with a candidate sample (a cell the baseline lacks is
+        ``not judged``; empty with fewer than 2 cells): ``inputs``,
+        ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
+        ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, ``noise`` and
+        ``verdict``. ``cells_total``, ``cells_regressed``, ``cells_improved``,
+        ``cells_size_unclear`` and ``cells_not_judged`` count them.
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
         names of the scalar metrics that only one side declares.
@@ -338,11 +398,33 @@ def compare_results(
     ]
     claim_of = {c["variable"]: c for c in claims if c["baseline"] is not None}
     metrics = []
-    counts = {"improved": 0, "regressed": 0, "unchanged": 0}
+    counts = {"improved": 0, "regressed": 0, _CHANGED_SIZE_NOT_CLEAR: 0, "unchanged": 0}
+    regressed_cells: dict[str, list[dict]] = {}
+    unclear_cells: dict[str, list[dict]] = {}
+    for r in report.results:
+        if r.cell is not None and r.regressed:
+            regressed_cells.setdefault(r.variable, []).append(r.cell)
+        elif r.cell is not None and r.size_unclear:
+            unclear_cells.setdefault(r.variable, []).append(r.cell)
     for r in report.results:
         if r.cell is not None:  # one metric per variable; cells are details of it
             continue
+        cells = _cells(
+            r,
+            base_ds,
+            cand_ds,
+            run_cfg,
+            regressed_cells.get(r.variable, []),
+            unclear_cells.get(r.variable, []),
+        )
+        cell_verdicts = [c["verdict"] for c in cells]
         verdict = _verdict(r.to_dict())
+        if verdict == "regressed" or r.variable in regressed_cells:
+            verdict = "regressed"
+        elif _CHANGED_SIZE_NOT_CLEAR in cell_verdicts:
+            verdict = _CHANGED_SIZE_NOT_CLEAR
+        elif IMPROVED in cell_verdicts:
+            verdict = "improved"
         counts[verdict] += 1
         metric = {
             "variable": r.variable,
@@ -351,9 +433,15 @@ def compare_results(
             "change_percent": _finite_or_none(r.change_percent),
             "direction": r.direction,
             "method": r.method,
-            "regressed": bool(r.regressed),
+            "regressed": verdict == "regressed",
             "verdict": verdict,
             "change": _change(r, base_ds, cand_ds, run_cfg),
+            "cells": cells,
+            "cells_total": len(cells),
+            "cells_regressed": cell_verdicts.count(REGRESSED),
+            "cells_improved": cell_verdicts.count(IMPROVED),
+            "cells_size_unclear": cell_verdicts.count(_CHANGED_SIZE_NOT_CLEAR),
+            "cells_not_judged": cell_verdicts.count(_NOT_JUDGED),
         }
         if (claim := claim_of.get(r.variable)) is not None:
             metric["claim"] = {
@@ -380,6 +468,17 @@ def compare_results(
     }
 
 
+def _json_default(value: object) -> object:
+    """JSON for a cell input that ``json`` cannot write: an enum's value, a date as ISO text."""
+    if isinstance(value, enum.Enum):
+        return value.value  # json calls this again if the value needs it
+    for name in ("isoformat", "item"):  # a date or datetime; a numpy scalar
+        method = getattr(value, name, None)
+        if callable(method):
+            return method()
+    return str(value)
+
+
 def comparison_to_json(
     baseline: BenchResult,
     candidate: BenchResult,
@@ -392,5 +491,5 @@ def comparison_to_json(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = compare_results(baseline, candidate, run_cfg=run_cfg)
-    path.write_text(json.dumps(data, indent=indent), encoding="utf-8")
+    path.write_text(json.dumps(data, indent=indent, default=_json_default), encoding="utf-8")
     return path

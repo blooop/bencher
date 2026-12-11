@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from bencher.change_stats import (
+    _CELL_ALPHA,
     _REPEAT_NOISE_ONLY,
     MIN_SAMPLES,
     _cell_change_interval,
@@ -62,8 +63,6 @@ _MIN_POINTS_FOR_STEP = 2
 # Fewest history points for which the median + MAD noise scale is trusted.
 _MIN_ROBUST_HISTORY = 4
 
-# Family-wise false-alarm rate of the per-cell noise gate over one variable's cells.
-_CELL_ALPHA = 0.05
 
 # Marker appended to a young-baseline regression's Variable cell in the markdown
 # table (young regressions are reported but never block — see young_baseline).

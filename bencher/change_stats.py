@@ -31,6 +31,12 @@ with a fixed seed, so the same data give the same record every time.
 * ``"not comparable"`` -- the sides swept different inputs or share no input point;
   ``reason`` says which.
 
+``_cell_changes`` gives each input cell with a candidate sample its own record: the change of the
+cell mean with a t interval at the family-wise level that regression detection uses
+for the cells (``1 - 0.05/m`` over the ``m`` cells, Bonferroni), and the cell's
+verdict by the same rule. So the interval a reader sees is the one behind the
+verdict.
+
 Numpy only, so it works on a light install.
 """
 
@@ -44,6 +50,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from bencher.evidence_stats import t_ppf
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -346,3 +353,128 @@ def change_between(
         return unpaired_change(base.values, cand.values, direction, margin_percent)
     cand_points = cand_points.transpose(*base_points.dims)
     return paired_change(base_points.values, cand_points.values, direction, margin_percent)
+
+
+_NOT_JUDGED = "not judged"
+# The family-wise false-alarm rate of the per-cell check; regression detection uses it too.
+_CELL_ALPHA = 0.05
+
+
+def _cell_verdict(
+    diff: float, low: float, high: float, baseline_mean: float, direction: str, margin: float
+) -> str:
+    """A cell's verdict: the move clears the margin and its interval clears 0, on one side.
+
+    The same rule regression detection applies to a cell: the change of the cell mean
+    must pass the margin (*margin* percent of the baseline mean; a baseline mean of 0
+    gives a margin of 0, so the absolute change counts), and the whole interval must
+    lie on that side of 0. An interval that clears 0 on the bad side (either side with
+    no direction) while the mean does not pass the margin, but the interval reaches
+    past it, reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
+    """
+    rose = diff > 0
+    if (rose and low <= 0.0) or (not rose and high >= 0.0):
+        return "unchanged"
+    size = margin * abs(baseline_mean) / 100.0
+    if not abs(diff) > size:
+        far = high if rose else -low
+        bad = {"minimize": rose, "maximize": not rose}.get(direction, True)
+        return _CHANGED_SIZE_NOT_CLEAR if bad and far > size else "unchanged"
+    if direction == "minimize":
+        return REGRESSED if rose else IMPROVED
+    if direction == "maximize":
+        return IMPROVED if rose else REGRESSED
+    return INCREASED if rose else DECREASED
+
+
+def _cell_changes(
+    base: xr.DataArray, cand: xr.DataArray, direction: str, margin_percent: float
+) -> list[dict]:
+    """One record for each input cell with a candidate sample: the change, its CI and n.
+
+    Each record has ``inputs`` (the cell's input values), ``n_baseline`` and
+    ``n_candidate`` (finite repeats), ``baseline_mean``, ``mean_diff`` (candidate -
+    baseline), ``change_percent``, ``ci_low``/``ci_high`` (the change, at level
+    ``ci_level``), ``noise`` (the noise behind the interval: ``"repeat noise only"``,
+    as one run on each side has no estimate of the noise between runs; ``None`` with no
+    CI) and ``verdict``: ``"regressed"``, ``"improved"`` (or
+    ``"increased"``/``"decreased"`` with no direction), ``"changed, size not clear"``
+    (the interval clears 0 on the bad side and reaches past the margin, the mean
+    does not pass it),
+    ``"unchanged"``, or ``"not judged"`` when there is no estimate of the noise (one
+    sample on each side, or none on the baseline side), so there is no CI.
+
+    ``ci_level`` is ``1 - 0.05/m``, with ``m`` the cells that have a candidate
+    sample, and the interval is a t interval with Hsu's degrees of freedom: the
+    level and the interval of regression detection's check for each cell. Empty
+    when the sides swept different inputs, or there is fewer than 2 cells.
+    """
+    base, cand = base.astype(float), cand.astype(float)
+    base_dims, cand_dims = set(base.dims) - {"repeat"}, set(cand.dims) - {"repeat"}
+    base_only, cand_only = base_dims - cand_dims, cand_dims - base_dims
+    if any(base.sizes[d] > 1 for d in base_only) or any(cand.sizes[d] > 1 for d in cand_only):
+        return []
+    base = base.isel(dict.fromkeys(base_only, 0), drop=True)
+    cand = cand.isel(dict.fromkeys(cand_only, 0), drop=True)
+    dims = [d for d in cand.dims if d != "repeat"]
+    if not dims:
+        return []
+    if "repeat" not in cand.dims:
+        cand = cand.expand_dims("repeat", axis=-1)
+    if "repeat" not in base.dims:
+        base = base.expand_dims("repeat", axis=-1)
+    cand_values = np.asarray(cand.transpose(*dims, "repeat").values).reshape(
+        -1, cand.sizes["repeat"]
+    )
+    n_cells = int(np.isfinite(cand_values).any(axis=1).sum())
+    if n_cells < MIN_SAMPLES:
+        return []
+    alpha = _CELL_ALPHA / n_cells
+
+    import xarray as xr
+
+    # Every cell with a candidate sample counts in m, so each one gets a record; a
+    # cell the baseline lacks has no baseline sample and is not judged.
+    base, cand = xr.align(base, cand, join="right", exclude=["repeat"])
+    stacked_base = base.transpose(*dims, "repeat").stack(_cell=dims)
+    stacked_cand = cand.transpose(*dims, "repeat").stack(_cell=dims)
+    index = stacked_cand.indexes["_cell"]
+    out = []
+    for i in range(stacked_cand.sizes["_cell"]):
+        after = _finite(np.asarray(stacked_cand.isel(_cell=i).values))
+        if len(after) == 0:
+            continue
+        before = _finite(np.asarray(stacked_base.isel(_cell=i).values))
+        key = index[i] if isinstance(index[i], tuple) else (index[i],)
+        inputs = {
+            d: (v.item() if hasattr(v, "item") else v) for d, v in zip(dims, key, strict=True)
+        }
+        base_mean = float(before.mean()) if len(before) else None
+        mean_diff = None if base_mean is None else float(after.mean()) - base_mean
+        record = {
+            "inputs": inputs,
+            "n_baseline": len(before),
+            "n_candidate": len(after),
+            "baseline_mean": base_mean,
+            "mean_diff": mean_diff,
+            "change_percent": None,
+            "ci_low": None,
+            "ci_high": None,
+            "ci_level": 1.0 - alpha,
+            "noise": None,
+            "verdict": _NOT_JUDGED,
+        }
+        if base_mean and mean_diff is not None:
+            record["change_percent"] = 100.0 * mean_diff / abs(base_mean)
+        # Compare has one run on each side: the interval is the repeat noise only.
+        interval = _cell_change_interval([before], after, alpha) if len(before) else None
+        if interval is not None:
+            diff, low, high, noise = interval
+            record.update(
+                ci_low=low,
+                ci_high=high,
+                noise=noise,
+                verdict=_cell_verdict(diff, low, high, base_mean, direction, margin_percent),
+            )
+        out.append(record)
+    return out

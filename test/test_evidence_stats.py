@@ -22,6 +22,7 @@ from bencher.change_stats import (
     NO_SIGNIFICANT_CHANGE,
     NOT_COMPARABLE,
     TOO_FEW_SAMPLES,
+    _cell_changes,
     change_between,
     paired_change,
     unpaired_change,
@@ -177,12 +178,21 @@ EXISTING_METRIC_KEYS = {
     "verdict",
 }
 
+CELL_METRIC_KEYS = {
+    "cells",
+    "cells_total",
+    "cells_regressed",
+    "cells_improved",
+    "cells_size_unclear",
+    "cells_not_judged",
+}
+
 
 def test_compare_adds_a_change_record_and_keeps_every_existing_key():
     cmp = bn.compare_results(_shift(0.0), _shift(-0.09))
     assert cmp["schema_version"] == 1
     (metric,) = cmp["metrics"]
-    assert set(metric) == EXISTING_METRIC_KEYS | {"change"}
+    assert set(metric) == EXISTING_METRIC_KEYS | {"change"} | CELL_METRIC_KEYS
     assert metric["verdict"] == "improved"
     assert metric["regressed"] is False
     assert metric["method"] == "percentage"
@@ -195,7 +205,7 @@ def test_compare_adds_a_change_record_and_keeps_every_existing_key():
     assert change["ci_low"] == pytest.approx(-0.09)
     assert change["ci_high"] == pytest.approx(-0.09)
     assert change["stat_verdict"] == "improved"
-    assert set(cmp["summary"]) == {"improved", "regressed", "unchanged"}
+    assert set(cmp["summary"]) == {"improved", "regressed", "changed, size not clear", "unchanged"}
 
 
 def test_the_margin_is_the_regression_percentage():
@@ -263,7 +273,7 @@ def test_a_categorical_sweep_is_a_table_not_a_chart():
         _shift(-0.3, input_vars=("mode",), repeats=3, noisy=True),
     )
     assert "```mermaid" not in md
-    assert "| mode | before | after | change | 95% CI |" in md
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in md
     rows = re.findall(r"^\| (eco|normal|sport) \|.*\|$", md, re.MULTILINE)
     assert rows == ["eco", "normal", "sport"]
     eco = re.search(r"^\| eco \|.*$", md, re.MULTILINE)[0]
@@ -491,6 +501,16 @@ def test_a_category_table_renders_one_line_per_row():
     assert table.splitlines()[-1].startswith("| eco | 1.05 | 0.55 | -0.5 | [")
 
 
+def test_a_category_table_says_its_interval_is_for_one_row_alone():
+    # The worst-cell line uses an interval corrected for the number of cells, so it can
+    # give the same cell a wider interval and another word: the table says why.
+    change = unpaired_change(np.array([1.0, 1.1]), np.array([0.5, 0.6]), "minimize", 10.0)
+    plan = CategoryTable("mode", (CategoryRow("eco", 1.05, 0.55, change),))
+    table = category_table("m", None, plan)
+    assert "| mode | before | after | change | 95% CI (this row alone) |" in table
+    assert "worst-cell line" in table.splitlines()[1]
+
+
 def test_a_metric_with_no_direction_that_falls_decreased():
     before = np.array([1.0, 2.0, 3.0])
     change = paired_change(before, before - 1.0, direction="none", margin_percent=10.0)
@@ -603,3 +623,126 @@ def test_the_radar_front_matter_keeps_the_curves_readable_in_dark_mode():
     assert "      graticuleStrokeWidth: 0\n" in front
     assert re.search(r"^  ticks 1$", body, re.MULTILINE)
     assert re.search(r"^  graticule polygon$", body, re.MULTILINE)
+
+
+# --- _cell_changes: one record per candidate input cell ------------------------------
+
+
+def _cells_da(values, xs=(0, 1, 2)) -> xr.DataArray:
+    """A (x, repeat) array: one row of repeats per cell."""
+    return xr.DataArray(
+        np.asarray(values, dtype=float), dims=("x", "repeat"), coords={"x": list(xs)}
+    )
+
+
+_STEADY = [[10.0, 10.1, 9.9]] * 3
+
+
+def test_cell_changes_flags_the_cell_that_moved():
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert [c["verdict"] for c in cells] == ["unchanged", "regressed", "unchanged"]
+    moved = cells[1]
+    assert moved["inputs"] == {"x": 1}
+    assert (moved["n_baseline"], moved["n_candidate"]) == (3, 3)
+    assert moved["change_percent"] == pytest.approx(20.0)
+    assert moved["ci_level"] == pytest.approx(1 - 0.05 / 3)
+    assert moved["ci_low"] < moved["mean_diff"] < moved["ci_high"]
+
+
+def test_cell_changes_mirrors_for_maximize_and_no_direction():
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    up = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)
+    assert up[1]["verdict"] == "improved"
+    free = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)
+    assert free[1]["verdict"] == "increased"
+
+
+def test_a_move_inside_the_margin_is_unchanged():
+    cand = [[10.0, 10.1, 9.9], [10.5, 10.51, 10.49], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "unchanged"
+    assert 0 < cells[1]["ci_low"] < cells[1]["ci_high"] < 1.0  # clear of 0, inside ±10%
+
+
+def test_a_clear_move_whose_size_is_unclear_has_its_own_word():
+    # +8%: the interval clears 0 and reaches past the 10% margin, the mean does not.
+    cand = [[10.0, 10.1, 9.9], [10.8, 10.81, 10.79], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "changed, size not clear"
+    assert 0 < cells[1]["ci_low"] < 1.0 < cells[1]["ci_high"]
+
+
+def test_a_clear_small_move_on_the_good_side_is_unchanged():
+    # -8% on a minimized metric: regression detection lists an unclear size only on
+    # the bad side, so the mirror of the +8% cell above is unchanged, not unclear.
+    cand = [[10.0, 10.1, 9.9], [9.2, 9.21, 9.19], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "unchanged"
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+
+
+def test_compare_cells_say_their_interval_uses_repeat_noise_only():
+    # Compare has one run on each side, so there is no estimate of the run-to-run noise.
+    cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert {c["noise"] for c in cells} == {"repeat noise only"}
+
+
+def test_a_clear_move_from_a_zero_baseline_is_judged_on_its_absolute_change():
+    zero = [[0.0, 0.01, -0.01]] * 3
+    cand = [[0.0, 0.01, -0.01], [2.0, 2.01, 1.99], [0.0, 0.01, -0.01]]
+    cells = _cell_changes(_cells_da(zero), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["baseline_mean"] == 0.0
+    assert cells[1]["change_percent"] is None
+    assert cells[1]["verdict"] == "regressed"
+
+
+def test_cell_changes_lists_each_candidate_cell_and_drops_baseline_only_cells():
+    # m counts the cells with a candidate sample, so the list holds each of them.
+    base = _cells_da(_STEADY, xs=(0, 1, 2))
+    cand = _cells_da(_STEADY, xs=(1, 2, 3))
+    cells = _cell_changes(base, cand, "minimize", 10.0)
+    assert [c["inputs"]["x"] for c in cells] == [1, 2, 3]
+    assert [c["verdict"] for c in cells] == ["unchanged", "unchanged", "not judged"]
+    assert (cells[2]["n_baseline"], cells[2]["baseline_mean"]) == (0, None)
+
+
+def test_one_sample_on_each_side_is_not_judged():
+    cells = _cell_changes(_cells_da([[10.0]] * 3), _cells_da([[13.0]] * 3), "minimize", 10.0)
+    assert {c["verdict"] for c in cells} == {"not judged"}
+    assert all(c["ci_low"] is None for c in cells)
+
+
+def test_no_swept_input_gives_no_cells():
+    base = xr.DataArray([10.0, 10.1], dims=("repeat",))
+    assert _cell_changes(base, base + 2, "minimize", 10.0) == []
+
+
+def test_a_one_cell_grid_gives_no_cells():
+    # One cell is the grid mean, which the change record already judges.
+    base, cand = _cells_da([[10.0, 10.1, 9.9]], xs=(0,)), _cells_da([[12.0, 12.1, 11.9]], xs=(0,))
+    assert _cell_changes(base, cand, "minimize", 10.0) == []
+
+
+def test_the_comparison_json_writes_a_date_or_enum_cell_input(tmp_path, monkeypatch):
+    """A cell input can be a date or an enum; the comparison JSON must still write."""
+    import datetime as dt
+    import enum
+    import json as _json
+
+    from bencher import report_export
+
+    class Color(enum.Enum):
+        RED = "red"
+
+    data = {"metrics": [{"cells": [{"inputs": {"day": dt.date(2026, 1, 2), "c": Color.RED}}]}]}
+    monkeypatch.setattr(report_export, "compare_results", lambda *a, **k: data)
+    path = report_export.comparison_to_json(None, None, tmp_path / "c.json")
+    cell = _json.loads(path.read_text())["metrics"][0]["cells"][0]
+    assert cell["inputs"] == {"day": "2026-01-02", "c": "red"}
