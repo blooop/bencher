@@ -260,3 +260,28 @@ def test_reference_absent_from_an_old_run_leaves_a_gap(tmp_path, monkeypatch):
     text = _markdown_text(PaneResult.to_panes(result))
     assert not any("was not persisted" in line for line in text), text
     assert sum("ref=run-1" in line for line in text) == 1, text
+
+
+class DataSetOnlySweep(bn.ParametrizedSweep):
+    """A dataset with no sibling, so every ``rows=`` pane is one of its snapshots."""
+
+    table = bn.ResultDataSet(container=_table_container, doc="payload")
+
+    run_id = 0
+
+    def benchmark(self):
+        self.table = bn.ResultDataSet(_frame(self.run_id))
+
+
+@pytest.mark.parametrize(
+    ("cap", "runs_shown"), [(3, [0, 2, 4]), (None, [0, 1, 2, 3, 4])], ids=["cap3", "no_cap"]
+)
+def test_dataset_history_grid_honours_max_slider_points(tmp_path, monkeypatch, cap, runs_shown):
+    # The docs say a ResultDataSet over_time grid shows at most max_slider_points
+    # snapshots, ending on the newest, and every snapshot when the cap is None.
+    monkeypatch.chdir(tmp_path)
+    result = _run_over_time(DataSetOnlySweep(), ["table"], runs=5)
+    result.bench_cfg.max_slider_points = cap
+    text = _markdown_text(PaneResult.to_panes(result))
+    sums = [line for line in text if line.startswith("rows=")]
+    assert sums == [f"rows=2 sum={2 * run + 1:g}" for run in runs_shown], text
