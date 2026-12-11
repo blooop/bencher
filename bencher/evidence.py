@@ -60,6 +60,7 @@ from bencher.change_stats import (
 )
 from bencher.claims import Claim, Threshold, Within
 from bencher.report_export import _snapshot_ds, compare_results
+from bencher.verdict import _cell_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -1194,7 +1195,7 @@ def change_line(metric: dict, units: str | None) -> str | None:
 
 
 def _where(inputs: dict) -> str:
-    return ", ".join(f"{k}={_label(v)}" for k, v in inputs.items())
+    return _cell_label(inputs)
 
 
 def _claim_side(side: dict) -> str:

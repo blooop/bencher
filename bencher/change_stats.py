@@ -36,10 +36,14 @@ Numpy only, so it works on a light install.
 
 from __future__ import annotations
 
+import math
 import warnings
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
+
+from bencher.evidence_stats import t_ppf
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -100,6 +104,91 @@ def stat_verdict(
     if direction == "maximize":
         return IMPROVED if rose else REGRESSED
     return INCREASED if rose else DECREASED
+
+
+@lru_cache(maxsize=256)
+def _t(p: float, df: int) -> float:
+    """:func:`~bencher.evidence_stats.t_ppf`, cached: a large grid asks for few values."""
+    return t_ppf(p, df)
+
+
+def _welch_interval(
+    before: np.ndarray, after: np.ndarray, alpha: float
+) -> tuple[float, float, float] | None:
+    """``mean(after) - mean(before)`` with its two-sided ``1 - alpha`` Welch t interval.
+
+    The degrees of freedom are Hsu's ``min(na, nb) - 1``, not the Welch-Satterthwaite
+    estimate. At the far tail that a Bonferroni level asks for, with few samples on a
+    side, the Satterthwaite estimate gives too many false alarms (about 3.5 times the
+    stated rate at 3 against 9 samples and a 1 - 0.05/400 level); Hsu's rule keeps
+    the rate at or under the stated level for any ratio of the two variances.
+
+    A side with one finite sample borrows the other side's spread. Returns ``None``
+    when neither side has two finite samples (no estimate of the noise), or a side
+    has none.
+    """
+    before, after = _finite(before), _finite(after)
+    nb, na = len(before), len(after)
+    if nb == 0 or na == 0 or max(nb, na) < MIN_SAMPLES:
+        return None
+    diff = float(after.mean() - before.mean())
+    if na < MIN_SAMPLES or nb < MIN_SAMPLES:
+        spread = before if na < MIN_SAMPLES else after  # the side with 2+ samples
+        se2 = float(spread.var(ddof=1)) * (1.0 / na + 1.0 / nb)
+        df = len(spread) - 1
+    else:
+        se2 = float(after.var(ddof=1)) / na + float(before.var(ddof=1)) / nb
+        df = min(na, nb) - 1
+    half = _t(1.0 - alpha / 2.0, df) * math.sqrt(se2)
+    return diff, diff - half, diff + half
+
+
+# History runs that hold a cell before the noise between runs can be estimated.
+_MIN_RUNS_FOR_RUN_NOISE = 3
+# The noise behind a cell's interval, as its text says it.
+_REPEAT_NOISE_ONLY = "repeat noise only"
+_RUN_NOISE = "the larger of repeat noise and run-to-run noise"
+
+
+def _cell_change_interval(
+    history_runs: list[np.ndarray], current: np.ndarray, alpha: float
+) -> tuple[float, float, float, str] | None:
+    """The change of one cell's mean with its two-sided ``1 - alpha`` interval.
+
+    *history_runs* holds the cell's samples in each earlier run; a run that did not
+    measure the cell is left out. The interval is the Welch interval of the current
+    samples against all history samples (:func:`_welch_interval`: the repeat noise).
+    With :data:`_MIN_RUNS_FOR_RUN_NOISE` or more runs that hold the cell, it is widened
+    to the t interval of the current run mean against the mean of the run means,
+    ``t(1 - alpha/2, k - 1) * s_runs * sqrt(1 + 1/k)``, when that is wider: an offset
+    between runs (warm-up, machine load) then counts as noise. Returns
+    ``(change, low, high, noise)``, with *noise* :data:`_REPEAT_NOISE_ONLY` or
+    :data:`_RUN_NOISE`, or ``None`` when there is no estimate of the noise.
+    """
+    runs = [r for r in (_finite(r) for r in history_runs) if len(r)]
+    before = np.concatenate(runs) if runs else np.array([])
+    interval = _welch_interval(before, current, alpha)
+    if interval is None:
+        return None
+    diff, low, high = interval
+    if len(runs) < _MIN_RUNS_FOR_RUN_NOISE:
+        return diff, low, high, _REPEAT_NOISE_ONLY
+    run_means = np.array([float(r.mean()) for r in runs])
+    k = len(run_means)
+    between = _t(1.0 - alpha / 2.0, k - 1) * float(run_means.std(ddof=1)) * math.sqrt(1.0 + 1.0 / k)
+    half = max(high - diff, between)
+    return diff, diff - half, diff + half, _RUN_NOISE
+
+
+def _mean_interval(values: np.ndarray, alpha: float) -> tuple[float, float, float] | None:
+    """``mean(values)`` with its two-sided ``1 - alpha`` t interval, or ``None`` below 2."""
+    values = _finite(values)
+    n = len(values)
+    if n < MIN_SAMPLES:
+        return None
+    mean = float(values.mean())
+    half = _t(1.0 - alpha / 2.0, n - 1) * float(values.std(ddof=1)) / math.sqrt(n)
+    return mean, mean - half, mean + half
 
 
 def _record(

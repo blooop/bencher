@@ -340,6 +340,8 @@ def compare_results(
     metrics = []
     counts = {"improved": 0, "regressed": 0, "unchanged": 0}
     for r in report.results:
+        if r.cell is not None:  # one metric per variable; cells are details of it
+            continue
         verdict = _verdict(r.to_dict())
         counts[verdict] += 1
         metric = {
