@@ -43,6 +43,11 @@ updates:
           - "jupyter_bokeh"
           - "prek"
           - "check-manifest"
+    ignore:
+      # ruff stays on one minor, in step with the ruff hook in .pre-commit-config.yaml;
+      # bump both by hand (see the comment on ruff in pyproject.toml).
+      - dependency-name: "ruff"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: "docker"
     directory: "/.devcontainer"
     schedule:
