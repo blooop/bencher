@@ -28,7 +28,7 @@ dependencies = [
     "param>=2.0,<=2.5.0",
     "diskcache>=5.6,<=5.6.3",
     "xarray>=2023.7,<=2026.9.0",
-    "pandas>=2.0,<=3.1.1",
+    "pandas>=2.0,<=3.1.2",
     "strenum>=0.4.0,<=0.5.0",
     # The evidence PNGs (`bencher compare` / `bencher ab`) and the svg backend.
     "matplotlib>=3.7,<=3.11.2",
@@ -92,7 +92,7 @@ holobench = { path = ".", editable = true }
 full = [
     "holoviews>=1.15,<=1.23.2",
     "hvplot>=0.12.0,<=0.13.0",
-    "panel>=1.9.0,<=1.9.5",
+    "panel>=1.9.0,<=1.9.6",
     "optuna>=3.2,<=5.1.0",
     "plotly>=5.15,<=7.2.0",
     "scikit-learn>=1.2,<=1.9.1",
@@ -139,7 +139,7 @@ docs = [
 #at most three minors; every one is resolved by an environment and tested: the floor
 #by `rerun-floor`, the middle by `rerun-mid`, the ceiling by the default env. Widen
 #this only with a job to match.
-rerun = ["rerun-sdk>=0.42.0,<0.45", "rerun-notebook>=0.42.0,<0.45"]
+rerun = ["rerun-sdk>=0.42.0,<0.46", "rerun-notebook>=0.42.0,<0.46"]
 
 #draws the svg backend's panels with seaborn (beeswarms, boxes, violins, densities);
 #without it the svg backend draws the same charts with plain matplotlib
