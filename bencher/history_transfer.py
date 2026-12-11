@@ -3,7 +3,8 @@
 Snapshots contain the same records collection reads for regression baselines.
 They retain configuration keys, column metadata and execution provenance. File
 references remain references: callers must transfer the associated cache assets.
-Only deserialize snapshots from trusted writers, as with bencher's other pickles.
+Snapshots are pickles: only deserialize snapshots from trusted writers. See the
+security warning in ``docs/caching.md`` ("Use only a cache directory that you created").
 """
 
 from __future__ import annotations
