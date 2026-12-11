@@ -728,7 +728,9 @@ class Bench(BenchPlotServer):
         const_vars_in = _resolve_point_inputs(
             input_vars_in,
             const_vars_in,
-            explicit_const=const_vars is not None,
+            # Constants that the caller set on the bench are explicit too.
+            explicit_const=const_vars is not None
+            or (self.worker_class_instance is not None and self.const_vars is not None),
             input_cfg=(
                 self.worker_class_instance
                 if self.worker_class_instance is not None

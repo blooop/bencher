@@ -131,8 +131,11 @@ ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(po
   does not accept a points sweep as a search variable.
 - A points sweep may sit beside grid dims: `input_vars=[bn.PointsSweep(pts), "mode"]`
   runs `points x mode x repeat`.
-- Plots are categorical: one bar per point. For a line or a surface over the real inputs,
-  read `res.to_xarray()` and plot it yourself.
+- Plots are categorical: each point is one category (the chart type depends on the
+  result type and the repeats). For a line or a surface over the real inputs, read
+  `res.to_xarray()` and plot it yourself.
+- A points sweep takes no `samples`, and its name may not be `repeat`, `over_time` or
+  `time_event`. A point from `get_optimal_inputs` can go back in as a constant.
 
 ## The Subsampling Divisions System
 

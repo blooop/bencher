@@ -50,8 +50,8 @@ For other shapes:
   ```
 
   Choose the points with your own tools, then run them through a points sweep to keep
-  repeats, cache and history. Plots show one bar per point; for a custom plot read
-  `res.to_xarray()`.
+  repeats, cache and history. Plots show each point as one category (the chart type
+  depends on the result type and the repeats); for a custom plot read `res.to_xarray()`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
   `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
