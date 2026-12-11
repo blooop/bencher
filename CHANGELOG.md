@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
+  `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
+  rerun application ID, so a `/` or `..` in the name can no longer nest the path or
+  write outside `cachedir/rrd`.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added
