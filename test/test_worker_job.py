@@ -188,6 +188,11 @@ class TestScalarNormalisation:
         assert _key({"m": np.float64(1.0)}) == _key({"m": 1.0})
         assert _key({"m": np.bool_(True)}) == _key({"m": True})
 
+    def test_timedelta64_keeps_its_unit_in_the_key(self):
+        """np.timedelta64 is an np.number, but its .item() drops the unit for ns and ps."""
+        assert _key({"d": np.timedelta64(5, "ns")}) != _key({"d": np.timedelta64(5, "ps")})
+        assert _key({"d": np.timedelta64(5, "ns")}) != _key({"d": 5})
+
     def test_worker_still_gets_the_numpy_value(self):
         job = make_job((np.float64(0.3),), ("a",))
         assert type(job.function_input["a"]) is np.float64

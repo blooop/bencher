@@ -136,7 +136,8 @@ def plain_scalar(value: Any) -> Any:
     ``np.float64(0.3)`` becomes ``0.3`` and ``np.int64(2)`` becomes ``2``, so they
     give the same text, and so the same hash, as the Python value.
     """
-    if isinstance(value, _PLAIN_SCALAR_NUMPY_TYPES):
+    # np.timedelta64 is an np.number subclass, so it must be left out by name.
+    if isinstance(value, _PLAIN_SCALAR_NUMPY_TYPES) and not isinstance(value, np.timedelta64):
         return value.item()
     return value
 
