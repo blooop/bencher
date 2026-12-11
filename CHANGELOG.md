@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
+  `BenchCfg`. No code read it, so it never changed what a run did. A call that passes
+  it now raises `TypeError: BenchRunCfg.__init__() got an unexpected keyword argument
+  'raise_duplicate_exception'` (or the same for `BenchCfg`). Remove the argument.
+- The skipped test `test_unique_file_names`, which could not pass.
+
 ### Fixed
 - `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
   `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
