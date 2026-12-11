@@ -1099,8 +1099,8 @@ def warn_if_drift_test_unavailable(run_cfg: BenchRunCfg) -> None:
     if (
         run_cfg.over_time
         and run_cfg.regression_detection
-        and _uses_adaptive(run_cfg)
         and not drift_test_available()
+        and _uses_adaptive(run_cfg)
     ):
         _warn_drift_test_unavailable()
 

@@ -589,3 +589,19 @@ def test_a_full_install_runs_the_adaptive_drift_test(caplog):
     with caplog.at_level(logging.WARNING):
         warn_if_drift_test_unavailable(bn.BenchRunCfg(over_time=True, regression_detection=True))
     assert "scipy" not in caplog.text
+
+
+def test_the_drift_check_adds_no_override_warning_on_a_full_install(caplog):
+    """The run already warns once about a bad override; the drift check must not repeat it."""
+    import bencher as bn
+    from bencher.regression import warn_if_drift_test_unavailable
+
+    run_cfg = bn.BenchRunCfg(
+        over_time=True,
+        regression_detection=True,
+        regression_method="percentage",
+        regression_overrides={"y": {"bogus": 1}},
+    )
+    with caplog.at_level(logging.WARNING):
+        warn_if_drift_test_unavailable(run_cfg)
+    assert caplog.text == ""
