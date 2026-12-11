@@ -543,6 +543,9 @@ class BenchRunner:
             and not isinstance(self.publisher, Publisher),
         ):
             show = False
+        if not PLOTTING_INSTALLED:
+            # grouped only lays out the HTML report, which a light install does not build.
+            grouped = False
         for r in range(min_repeats, final_max_repeats + 1):
             for lvl in range(min_subsampling_divisions, final_max_subsampling_divisions + 1):
                 report_level = None

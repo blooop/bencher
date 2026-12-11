@@ -447,6 +447,8 @@ SHOW_ONLY = [
     "show='html', sampling_context=__import__('contextlib').nullcontext()",
     # A progressive run shows once per level; it still logs one line.
     "repeats=1, max_repeats=2, subsampling_divisions=1, max_subsampling_divisions=2",
+    # grouped lays the benchmarks out on one report page.
+    "grouped=True",
 ]
 
 # A run that asks to keep the report: the error comes before the first sample.
@@ -509,6 +511,7 @@ def test_a_publisher_object_does_not_stop_a_light_install_run(tmp_path, core_env
         ("save=False, show=False", ""),
         # bn.run shows by default; BENCHER_NO_SHOW=1 turns that off.
         ("", "1"),
+        ("grouped=True, show=False", ""),
     ],
 )
 def test_a_run_that_asks_for_no_report_does_not_warn_about_it(tmp_path, core_env, kwargs, no_show):
