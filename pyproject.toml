@@ -107,8 +107,8 @@ test = [
     "pytest>=7.4,<=9.2.0",
     "hypothesis>=6.104.2,<=6.170.23",
     # Pinned to the 0.16 minor (<0.17) because ruff.toml selects ALL rules: a minor release
-    # stabilises new rules, which then fire here. The cap keeps `pixi update` (the py314 CI
-    # job) on the same minor as the ruff hook in .pre-commit-config.yaml, and
+    # stabilises new rules, which then fire here. CI runs `pixi update` before `pixi run ci`,
+    # so the cap keeps CI on the same minor as the ruff hook in .pre-commit-config.yaml, and
     # .github/dependabot.yml ignores ruff minor bumps so it does not widen the cap. Bump the
     # minor deliberately, here and in the hook together, then fix or justify each new
     # finding in ruff.toml.
