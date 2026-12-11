@@ -578,8 +578,9 @@ class BenchResult(
                     else:
                         plot_cols.append(ep)
                 except Exception as exc:  # noqa: BLE001 - a failed panel shows as a pane
-                    name = getattr(ep, "__name__", repr(ep))
-                    plot_cols.append(report_render_failure(f"Extra panel '{name}'", exc))
+                    plot_cols.append(
+                        report_render_failure(f"Extra panel '{_callback_name(ep)}'", exc)
+                    )
 
         # --- The sample itself: rerun viewer, images, videos ---
         # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside

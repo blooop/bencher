@@ -375,5 +375,29 @@ class TestToAutoWarningAsError(unittest.TestCase):
         assert _LATER_AUTO_CALLS == [1], "a callback after a failed plugin must still run"
 
 
+class TestExtraPanelFailureName(unittest.TestCase):
+    """The failure pane for an ``extra_panels`` entry reads ``__name__`` before ``repr``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_failing_extra_panel_with_a_bad_repr_leaves_a_pane(self):
+        class _BadRepr:
+            __name__ = "bad_repr_panel"
+
+            def __call__(self, _res):
+                raise RuntimeError("synthetic panel failure")
+
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_BadRepr()])
+        texts = "\n".join(_pane_texts(panel))
+        assert "Extra panel 'bad_repr_panel' failed to render" in texts
+
+
 if __name__ == "__main__":
     unittest.main()
