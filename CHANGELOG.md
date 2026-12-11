@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Regression detection checks each cell of the input grid**, as well as the grid mean.
   A large move in one cell barely moves the mean.
 - The word **"changed, size not clear"**: the interval of a cell clears 0 on the bad
-  side, but its mean does not clear the margin. The summary lists the cell, and
+  side and reaches past the margin, but its mean does not clear the margin. (A cell
+  whose whole interval lies between 0 and the margin is not listed.) The summary lists the cell, and
   `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
   not a regression and never fails a run.
 - **`bencher compare` and `bencher ab` judge each cell of the input grid.** Each metric
@@ -49,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ("plan for about twice that to find a change"). `result_to_dict` and `result_to_json`
   give the same numbers under `precision`, with `missing_samples` (samples that are
   NaN in cells that ran).
+- `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
+  source tree that is not installed, or that shadows another installed copy). bencher
+  reads it on first use, so
+  `import bencher` stays fast.
+- `Bench.plot_sweep(repeats=)` sets the repeats of one sweep. It overrides
+  `run_cfg.repeats`, also the count that `bn.run` or `BenchRunner` set for a level;
+  the caller's `run_cfg` keeps its own value.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
@@ -66,8 +74,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sample on each side is not judged; the grid-mean record's `details` give the count.
 - Every cell label has one format: `name=value`, numbers to 6 significant digits
   (`speed=2`), strings with no quotes.
-- The scorecard keeps one record per variable: the first that regressed, so a regressed
-  cell shows under a clean grid mean.
+- The scorecard keeps one record per variable: the first regression that blocks, else
+  the first on a young baseline, else the first record. So a regressed cell shows under a
+  clean grid mean, and a regression that blocks shows over one that only notifies.
+- **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
+  value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
+  per-sweep summaries only (sampling, call counts, cache size), so the line count no
+  longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
+  lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
+  `logging.getLogger("bencher").setLevel(logging.DEBUG)`. A handler with its own
+  level (for example INFO) must also be set to DEBUG, or it drops those lines.
+- `print_bench_inputs` and `print_bench_results` log at DEBUG too, so at INFO they
+  show nothing.
+
+### Removed
+- **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
+  `BenchCfg`. No code read it, so it never changed what a run did. A call that passes
+  it now raises `TypeError: BenchRunCfg.__init__() got an unexpected keyword argument
+  'raise_duplicate_exception'` (or the same for `BenchCfg`). Remove the argument.
+- The skipped test `test_unique_file_names`, which could not pass.
 - A metric's `verdict` is `regressed` when its grid mean or any cell regressed; else
   `changed, size not clear`; else `improved` when the mean or any cell improved; else
   `unchanged`. `regressed` is `verdict == "regressed"`.
@@ -85,6 +110,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+- **Warm start no longer seeds a study with samples measured under other constants or
+  another tag.** A study at `offset=50` took the samples of a study at `offset=0` and
+  reported a best value of 0.2, where every design it can measure reads 50.2 or more. A
+  sample now seeds a study only when its constant inputs and its tag equal the study's.
+  An input that one side holds constant and the other sweeps counts when the sample's
+  value equals the constant. A constant that only one side records is unknown, so the
+  sample is left out. One log line says how many samples were left out, and why. The
+  samples result of an `optimize` records the study's constants and tag for this check.
+- **Warm start into an aggregating study (`aggregate=` or `repeats > 1`) no longer seeds
+  one trial per raw sample.** Each per-seed sample was a trial with `seed` and `repeat`
+  as params, so `best_value` read one seed (-10) where the best mean over the seeds is
+  0, and `best_params` held `seed` and `repeat`. A design now seeds the study only as a
+  complete group (every aggregated value at every repeat, once each), as one trial with
+  the study's own `agg_fn` over the group. The sample-cache warm start had the same
+  defect, on `main` too, and gets the same rule. A seed's params are the searched inputs
+  only, so `best_params` never holds `repeat`, a time value or an aggregated input. The
+  `plot_pareto_front` warning about warm seeds stamped as aggregates is gone: the stamp
+  is now true.
+- **Warm start no longer drops every sample of a result when one sample is outside the
+  study's search space.** A study over `x` in `[0.25, 1]` after a sweep over `[-1, 1]`
+  failed on the sample at `x=-1` and took no seed, where the samples at `x=0.5` and
+  `x=1` are designs it measures. A sample outside the study's bounds, off its integer
+  grid or outside its choices is now left out alone, and the log line counts it.
+- **A light install no longer loses a sweep's samples.** `bn.run` (default `show`)
+  skips the HTML report with one log line and returns the results. A run that asks to
+  save, publish or export the report (`save=True`, `publish=True`, `report_directory`,
+  `publication`, `BENCHER_REPORT_DIR`) stops with `FullInstallRequiredError` before the
+  first sample, not after the sweep. A `Publisher` object is not a reason to stop: its
+  errors are logged and the run goes on, as before. `grouped=True` has no report to lay
+  out on a light install, so it no longer stops the run.
+- **`over_time` regression detection works on a light install.** From the fifth run the
+  `adaptive` method imported scipy after the sweep and raised. Now, without scipy, it
+  skips only its drift test (the details say `drift=not checked`) and still runs its
+  step test, and a warning before the sweep says so.
+- **An `optimise` run on a light install stops before the first sample**, with
+  `FullInstallRequiredError` and a hint to use `optimise=0`; before, it sampled the
+  whole sweep and then raised. This holds with `optuna` added to a light install too,
+  because the optimise step also writes to the report.
+- `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
+  `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
+  rerun application ID, so a `/` or `..` in the name can no longer nest the path or
+  write outside `cachedir/rrd`.
 
 ## [2.3.0] - 2026-11-25
 

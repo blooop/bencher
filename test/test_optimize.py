@@ -7,6 +7,7 @@ import uuid
 from enum import auto
 from typing import ClassVar
 
+import numpy as np
 import optuna
 import pandas as pd
 import pytest
@@ -984,28 +985,27 @@ class TestParetoFrontWarmStartedTrials:
     """A warm-started trial's params are the seeding sweep's vars, not a design."""
 
     def test_the_aggregated_dimension_is_swept_and_not_also_passed(self):
-        """Warm start builds a trial from every var the seeding sweep recorded, the
-        aggregated dims and ``repeat`` among them. Handing those to the worker whole
-        collided with the dims the front sweeps beside the rank."""
+        """A warm-started trial once carried the aggregated dims and ``repeat`` as
+        params, and handing those to the worker collided with the dims the front
+        sweeps beside the rank. Warm start now seeds the searched inputs only."""
         bench = bn.Bench("pareto_warm_agg", MultiObjectiveWithSeed(), run_cfg=_run_cfg())
         bench.plot_sweep(input_vars=["x", "seed"], auto_plot=False)
         result = bench.optimize(n_trials=4, aggregate=["seed"], agg_fn="mean", plot=False)
         assert result.n_warm_start_trials > 0
+        assert all(set(t.params) == {"x"} for t in result.study.trials)
         front = result.pareto_trials()
-        # x=0, seed=0 scores obj1=0, which no aggregated trial can match, so a
-        # warm-started trial is on the front whatever optuna suggested.
-        assert any("seed" in trial.params for trial in front)
         res = bench.plot_pareto_front(result, auto_plot=False)
         ds = res.to_dataset(bn.ReduceType.SQUEEZE)
-        assert set(ds.sizes) == {"pareto_rank", "seed"}
-        assert list(ds.coords["x"].values) == pytest.approx([t.params["x"] for t in front])
+        assert set(ds.sizes) <= {"pareto_rank", "seed"}
+        assert "seed" in ds.sizes
+        assert list(np.atleast_1d(ds.coords["x"].values)) == pytest.approx(
+            [t.params["x"] for t in front]
+        )
 
-    def test_a_warm_seeded_score_is_not_the_aggregate_it_is_stamped_as(self, caplog):
-        """Warm start seeds one trial per raw sample, so a warm trial's value is one
-        evaluation and not the reduction over the looped dims. It competes on the
-        front against aggregated trials anyway, and the front then stamps every value
-        `{target}_{agg_fn}` -- a name the warm ones do not answer to. Reproduced:
-        obj1_mean read 0.0 at a rank whose mean over `seed` is 0.1."""
+    def test_a_warm_seeded_score_is_the_aggregate_it_is_stamped_as(self, caplog):
+        """Warm start once seeded one trial per raw sample, so the front stamped a
+        single evaluation `obj1_mean` (0.0 at a rank whose mean over `seed` is 0.1).
+        A seed is now the mean over a complete group, so the stamp is true."""
         bench = bn.Bench("pareto_warm_score", MultiObjectiveWithSeed(), run_cfg=_run_cfg())
         bench.plot_sweep(input_vars=["x", "seed"], auto_plot=False)
         result = bench.optimize(
@@ -1016,20 +1016,15 @@ class TestParetoFrontWarmStartedTrials:
             sampler=optuna.samplers.TPESampler(seed=0),
         )
         front = result.pareto_trials()
-        # A front of one squeezes the rank away and every coordinate riding on it
-        # with it, so the scores below would not be there to read at all.
         assert len(front) > 1
         assert any(trial.user_attrs.get(WARM_STARTED) for trial in front)
         with caplog.at_level("WARNING", logger="bencher.bencher"):
             res = bench.plot_pareto_front(result, auto_plot=False)
-        assert "obj1_mean" in caplog.text
-        assert "seeded from cache" in caplog.text
-        # The stamped score really is the un-aggregated one, which is what the
-        # warning is about.
+        assert "seeded from cache" not in caplog.text
         ds = res.to_dataset(bn.ReduceType.SQUEEZE)
         stamped = [float(v) for v in ds.coords["obj1_mean"].values]
         actual = [float(v) for v in ds["obj1"].mean(dim="seed").values]
-        assert stamped != pytest.approx(actual)
+        assert stamped == pytest.approx(actual)
 
     def test_a_front_with_no_warm_trial_on_it_is_stamped_without_complaint(self, caplog):
         """The warning is about provenance, not about aggregating: a study that
@@ -1056,17 +1051,17 @@ class TestParetoFrontWarmStartedTrials:
         actual = [float(v) for v in ds["obj1"].mean(dim="seed").values]
         assert stamped == pytest.approx(actual)
 
-    def test_a_trial_missing_an_input_the_study_searched_is_named(self):
-        """A trial seeded by a narrower sweep carries no value for an input the study
-        searched, so it is not a design this bench can re-evaluate. Reading it as one
-        reached the coordinate build as a bare KeyError."""
+    def test_a_narrower_sweep_seeds_the_design_at_its_constant(self):
+        """A sweep over ``x`` alone held ``seed`` at its default, so each of its
+        samples is the design ``(x, seed=0)`` for a study that searches both. Such a
+        seed once named no ``seed`` and the front could not re-evaluate it."""
         bench = bn.Bench("pareto_warm_narrow", MultiObjectiveWithSeed(), run_cfg=_run_cfg())
         bench.plot_sweep(input_vars=["x"], auto_plot=False)
         result = bench.optimize(input_vars=["x", "seed"], n_trials=4, plot=False)
-        assert result.n_warm_start_trials > 0
-        assert any("seed" not in trial.params for trial in result.pareto_trials())
-        with pytest.raises(ValueError, match="seed"):
-            bench.plot_pareto_front(result, auto_plot=False)
+        warm = [t for t in result.study.trials if t.user_attrs.get(WARM_STARTED)]
+        assert len(warm) == 5
+        assert {t.params["seed"] for t in warm} == {0}
+        bench.plot_pareto_front(result, auto_plot=False)
 
 
 class TestWarmStartTargets:

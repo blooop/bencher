@@ -112,9 +112,9 @@ class _Sweep(bn.ParametrizedSweep):
         return super().benchmark()
 
 
-# Not "bencher/MyBench": a slash in a bench name also makes a nested cache path
-# that the .rrd write does not create, which fails before the application ID matters.
-@pytest.mark.parametrize("name", ["MyBench", "my bench (v2)", "my.bench"])
+@pytest.mark.parametrize(
+    "name", ["MyBench", "my bench (v2)", "my.bench", "bencher/MyBench", "../MyBench"]
+)
 def test_rerun_result_application_id(monkeypatch, capfd, name):
     paths = []
     monkeypatch.setattr(
@@ -126,6 +126,9 @@ def test_rerun_result_application_id(monkeypatch, capfd, name):
     res.to_rerun(result_var="y")
     assert _application_id(paths[-1]) == rerun_application_id(f"bencher_{name}")
     _assert_no_migration(capfd)
+    # A "/" or ".." in the name must not nest or leave the .rrd cache folder.
+    rrd_dir = Path("cachedir/rrd").resolve()
+    assert Path(paths[-1]).resolve().parent.parent == rrd_dir, paths[-1]
 
 
 def _write(tmp_path: Path, name: str) -> Path:

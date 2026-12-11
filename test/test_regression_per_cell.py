@@ -123,6 +123,8 @@ def test_a_cell_move_inside_its_noise_is_not_reported():
     ds["cost"][-1, 0, 3, :] = np.array([8.0, 13.4, 18.8]) * (1.12)
     report = _detect(ds)
     assert not report.has_regressions
+    # Not listed either, not even as "changed, size not clear": only the grid mean.
+    assert [r.cell for r in report.results] == [None]
 
 
 def test_one_sample_on_each_side_is_not_judged():
@@ -211,6 +213,24 @@ def test_the_scorecard_shows_a_regressed_cell_over_a_clean_pooled_record():
     assert record["cell"] == {"obj": "mug", "speed": 2.0}
     clean = json.loads(json.dumps(_detect(_grid()).to_dict()))
     assert "cell" not in _by_variable(clean["results"])["cost"]
+
+
+def test_the_scorecard_shows_a_blocking_regression_over_a_young_one():
+    # A young-baseline percentage check and a hard limit on one variable: both fire.
+    # The hard limit blocks, the young check only notifies; the scorecard must show
+    # the block, whichever record comes first.
+    from bencher.scorecard.model import cell_verdict
+
+    ds = _grid(n_times=3)
+    ds["cost"][-1] *= 1.3
+    run_cfg = _RunCfg(
+        "percentage",
+        regression_overrides={"cost": {"percentage": 10, "absolute": 13.0, "min_history": 5}},
+    )
+    report = detect_regressions(ds, _Cfg([_cost()]), run_cfg)
+    assert report.has_blocking_regressions
+    data = json.loads(json.dumps(report.to_dict()))
+    assert cell_verdict(_by_variable(data["results"])["cost"]) == "regressed"
 
 
 @pytest.mark.parametrize(
@@ -480,3 +500,46 @@ def test_every_cell_interval_uses_the_one_t_quantile(p, df, old):
     mean, low, _ = interval
     half = t_ppf(0.975, 599) * values.std(ddof=1) / np.sqrt(600)
     assert mean - low == pytest.approx(half, rel=1e-12)
+
+
+def test_the_welch_cell_interval_uses_the_one_t_quantile():
+    # The cell interval against history is a Welch interval with Hsu's df; its
+    # critical value must be evidence_stats.t_ppf too, also past the old 300 df.
+    from bencher import change_stats
+    from bencher.evidence_stats import t_ppf
+
+    rng = np.random.default_rng(0)
+    before = rng.normal(10.0, 1.0, 400)
+    after = rng.normal(10.5, 2.0, 500)
+    for alpha in (0.05, 0.05 / 400):
+        interval = change_stats._welch_interval(before, after, alpha)
+        assert interval is not None
+        diff, low, high = interval
+        se = np.sqrt(after.var(ddof=1) / 500 + before.var(ddof=1) / 400)
+        half = t_ppf(1.0 - alpha / 2.0, 399) * se
+        assert diff - low == pytest.approx(half, rel=1e-12)
+        assert high - diff == pytest.approx(half, rel=1e-12)
+
+
+def test_a_cell_dict_is_strict_json():
+    import datetime as dt
+
+    r = RegressionResult(
+        variable="cost",
+        method="percentage",
+        regressed=True,
+        current_value=2.0,
+        baseline_value=1.0,
+        change_percent=100.0,
+        threshold=10.0,
+        direction="minimize",
+        details="",
+        cell={
+            "when": dt.datetime(2026, 1, 2, 3, 4, 5),
+            "x": float("nan"),
+            "y": float("inf"),
+            "n": 2,
+        },
+    )
+    cell = json.loads(json.dumps(r.to_dict(), allow_nan=False))["cell"]
+    assert cell == {"when": "2026-01-02T03:04:05", "x": None, "y": None, "n": 2}

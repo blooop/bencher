@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import param
 
-from bencher.variables.results import ResultFloat
+from bencher.variables.results import ResultBool, ResultFloat
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,8 +39,10 @@ def _result_var(rv: str | param.Parameter) -> param.Parameter:
     return rv
 
 
-def _check_columns(df: pd.DataFrame, input_names: list[str], result_names: list[str]) -> None:
+def _check_columns(df: pd.DataFrame, input_names: list[str], rvs: list[param.Parameter]) -> None:
     import pandas as pd
+
+    result_names = [rv.name for rv in rvs]
 
     for col in [*input_names, *result_names]:
         if col in _RESERVED_NAMES:
@@ -54,8 +56,12 @@ def _check_columns(df: pd.DataFrame, input_names: list[str], result_names: list[
     for col in input_names:
         if df[col].isna().any():
             raise ValueError(f"Input column '{col}' has an empty (NaN) value")
-    for col in result_names:
-        if not pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_bool_dtype(df[col]):
+    for rv in rvs:
+        col = rv.name
+        is_bool = pd.api.types.is_bool_dtype(df[col])
+        if is_bool and isinstance(rv, ResultBool):
+            continue
+        if not pd.api.types.is_numeric_dtype(df[col]) or is_bool:
             raise ValueError(f"Result column '{col}' is not numeric ({df[col].dtype})")
 
 
@@ -82,7 +88,7 @@ def _points_result(
     rvs = [_result_var(rv) for rv in result_vars]
     if not rvs:
         raise ValueError("from_dataframe needs at least one result column")
-    _check_columns(samples, input_names, [rv.name for rv in rvs])
+    _check_columns(samples, input_names, rvs)
 
     groups = list(samples.groupby(input_names, sort=False))
     points = [dict(zip(input_names, key, strict=True)) for key, _ in groups]

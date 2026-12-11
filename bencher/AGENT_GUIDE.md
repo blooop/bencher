@@ -34,8 +34,8 @@ if __name__ == "__main__":
 ```
 
 Make each independent input its own sweep variable; bencher builds the grid and calls
-`benchmark()` `repeats` times in each cell. Always pass `show=False`: the default serves
-the HTML report and does not return. `bn.load_result("bencher-ab/candidate.pkl")` (or the
+`benchmark()` `repeats` times in each cell. Always pass `show=False` in a script: the
+default `show=True` starts a report server and waits for Enter. `bn.load_result("bencher-ab/candidate.pkl")` (or the
 return value of `bench.plot_sweep(...)`) gives a result: `res.to_xarray()` has one dim
 per input plus `repeat`, and `res.to_pandas()` one row per sample. Do not write a CSV
 from inside `benchmark()`; `bn.save_result(res, "run.pkl")` saves a result.
@@ -54,13 +54,15 @@ from inside `benchmark()`; `bn.save_result(res, "run.pkl")` saves a result.
   ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
   ```
 
-  Plots show one bar per point. With `over_time=True`, keep the same list for each run.
+  Plots show each point as one category (the chart type depends on the result type and
+  the repeats). With `over_time=True`, keep the same list for each run.
 - Samples measured outside bencher: `bn.BenchResult.from_dataframe(df,
   input_vars=[...], result_vars=[...])` makes a points result that `bencher compare`,
   claims and the report accept. Compare it with an import or a points sweep, not a grid.
 - Search for the best inputs: `opt = bench.optimize(n_trials=50, repeats=3)` (needs
-  `holobench[full]` and a result with `direction=`) gives `opt.best_params`,
-  `opt.best_value`, and `opt.result`: every sample as a points result. The best of many
+  `holobench[full]` and a result with `direction=`) gives an `OptimizeResult`:
+  `best_params` and `best_value` for one objective, `best_trials` for two or more, and
+  `opt.result`: every sample as a points result. The best of many
   noisy trials is optimistic: re-measure the best few with `bn.PointsSweep`.
 - Is a test flaky: `bn.sprt(run_once, bn.SprtCfg(...)).verdict` is `bn.SprtVerdict.PASS`,
   `FLAKY` or `INCONCLUSIVE`.
@@ -73,7 +75,9 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
   working tree, and writes `base.pkl`, `candidate.pkl`, `evidence.md` and
   `comparison.json` into `--out` (default `./bencher-ab/`). The first line of
-  `evidence.md` is the verdict:
+  `evidence.md` is the verdict. The bench file must exist on the base revision: commit a
+  new bench first and pass that commit as `--base`. Give each concurrent run its own
+  `--out`. The first line reads:
   ``**bencher A/B:** metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 20 regressed; margin ±10% — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
@@ -83,7 +87,14 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
 - `bn.result_to_json(res, "result.json")` writes the metrics, claims, regressions and
-  precision of one run. For the scorecard path and format, see the scorecard docs.
+  precision of one run. For the health page that people read, the scorecard
+  (`bencher.scorecard.generate_scorecard(reports_dir)`) reads each tag folder below
+  `reports_dir`. Run with `bn.run(..., report_directory="<reports_dir>/<tag>")`, or write
+  the JSON with `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`.
+- A light install has no HTML report. `bn.run` skips the show with one log line and
+  returns the results. `save`, `publish`, `report_directory`, `publication` and
+  `BENCHER_REPORT_DIR` stop the run with an error before the first sample. The `adaptive`
+  regression method skips its drift test (it needs scipy) and still runs its step test.
 
 ## Noise, repeats and margin
 
@@ -105,8 +116,10 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   and an offset between runs (warm-up, machine load) can read as a change.
 - The margin is `regression_percentage` (default 10%). Set it to the smallest change that
   matters to you, well above the offset between runs.
-- `changed, size not clear`: the interval clears 0 but the mean does not clear the
-  margin. Add repeats to pin the size. It is not a regression and never fails a run.
+- `changed, size not clear`: the interval clears 0 on the bad side and reaches past the
+  margin, but the mean does not clear the margin. Add repeats to pin the size. It is not
+  a regression and never fails a run. A cell whose whole interval lies between 0 and the
+  margin is not listed.
 - `not judged`: a cell with one sample on each side has no noise estimate. Give each cell
   3 or more repeats on each side; in a compare, both sides must measure the cell.
 - `not comparable`: the two sides share no point, or one is a grid and the other a points

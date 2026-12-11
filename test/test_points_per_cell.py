@@ -197,3 +197,40 @@ def test_compare_of_a_grid_against_a_points_list_is_not_comparable():
         assert comparison["summary"]["not comparable"] == 1
         first = bn.evidence_markdown(base, cand, comparison=comparison).splitlines()[0]
         assert f"1 not comparable ({metric['reason']})" in first
+
+
+def test_a_point_after_a_new_points_list_is_still_judged():
+    # The second run swapped in a new points list, so no point has a value in every
+    # run and the grid mean has no point to cover. The third run has the first new
+    # point 3x slower: the check of each point must still run.
+    rng = np.random.default_rng(2)
+    values = 10.0 * (1.0 + 0.01 * rng.standard_normal((3, len(POINTS), 5)))
+    values[0, 2:, :] = np.nan
+    values[1:, :2, :] = np.nan
+    values[2, 2, :] *= 3.0
+    ds = xr.Dataset(
+        {"cost": (["over_time", "point", "repeat"], values)},
+        coords={
+            "over_time": np.arange(3),
+            "point": [_label(p) for p in POINTS],
+            "a": ("point", [p["a"] for p in POINTS]),
+            "b": ("point", [p["b"] for p in POINTS]),
+            "repeat": np.arange(5),
+        },
+    )
+    report = detect_regressions(ds, _Cfg(), _RunCfg())
+    cells = [r.cell for r in report.results if r.cell is not None and r.regressed]
+    assert cells == [{"point": _label(POINTS[2])}]
+
+
+def test_compare_of_points_lists_over_other_inputs_is_not_comparable():
+    # One side sets only a, the other a and b: the labels name other inputs, so no
+    # point is shared, and the compare must not pass with no metric at all.
+    random.seed(16)
+    base = _run([{"a": 0.1}, {"a": 0.3}], {})
+    cand = _run(POINTS[:2], {})
+    comparison = compare_results(base, cand)
+    (metric,) = comparison["metrics"]
+    assert (metric["verdict"], metric["regressed"]) == ("not comparable", False)
+    assert metric["reason"] == "no shared point"
+    assert comparison["summary"]["not comparable"] == 1
