@@ -394,3 +394,43 @@ class TestWarmStartAggregate:
             x = trial.params["x"]
             assert trial.values == pytest.approx([x**2, (x - 2) ** 2])
             assert set(trial.params) == {"x"}
+
+
+# ---------------------------------------------------------------------------
+# A sample outside the study's search space is no seed; the others still are
+# ---------------------------------------------------------------------------
+
+
+class TestWarmStartSearchSpace:
+    def test_a_float_sample_outside_the_bounds_does_not_drop_the_samples_inside(self, caplog):
+        """Reproduced: x=-1 outside [0.25, 1] failed the whole result, so the study took
+        no seed at all, where the samples at x=0.5 and x=1 are designs it measures."""
+        bench = bn.Bench("warm_space_float", OffsetLoss(), run_cfg=_run_cfg())
+        bench.plot_sweep(input_vars=["x"], auto_plot=False)
+        with caplog.at_level(logging.INFO, logger="bencher"):
+            result = bench.optimize(
+                input_vars=[OffsetLoss.param.x.with_bounds(0.25, 1)],
+                result_vars=["loss"],
+                n_trials=1,
+                sampler=_sampler(),
+                plot=False,
+            )
+        assert sorted(t.params["x"] for t in _warm(result)) == pytest.approx([0.5, 1.0])
+        assert result.n_warm_start_trials == 2
+        assert result.best_value == pytest.approx(0.45)
+        lines = _left_out_lines(caplog)
+        assert len(lines) == 1
+        assert "3 outside the study's search space (x)" in lines[0]
+
+    def test_an_int_sample_outside_the_bounds_is_no_seed(self):
+        bench = bn.Bench("warm_space_int", SeedLoss(), run_cfg=_run_cfg())
+        bench.plot_sweep(input_vars=["seed"], auto_plot=False)
+        result = bench.optimize(
+            input_vars=[SeedLoss.param.seed.with_bounds(1, 2)],
+            result_vars=["loss"],
+            n_trials=1,
+            sampler=_sampler(),
+            plot=False,
+        )
+        assert sorted(t.params["seed"] for t in _warm(result)) == [1, 2]
+        assert result.best_value == pytest.approx(0.0)

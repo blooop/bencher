@@ -98,6 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only, so `best_params` never holds `repeat`, a time value or an aggregated input. The
   `plot_pareto_front` warning about warm seeds stamped as aggregates is gone: the stamp
   is now true.
+- **Warm start no longer drops every sample of a result when one sample is outside the
+  study's search space.** A study over `x` in `[0.25, 1]` after a sweep over `[-1, 1]`
+  failed on the sample at `x=-1` and took no seed, where the samples at `x=0.5` and
+  `x=1` are designs it measures. A sample outside the study's bounds, off its integer
+  grid or outside its choices is now left out alone, and the log line counts it.
 
 ## [2.3.0] - 2026-11-25
 

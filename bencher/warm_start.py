@@ -7,6 +7,8 @@ have read the same number for that design itself, so a sample is a seed only whe
   that one side holds constant and the other sweeps counts when the sample's value
   equals the constant. A constant that one side sets and the other does not record
   is unknown, so the sample is left out;
+* each searched input lies in the study's search space: inside its bounds, on its
+  integer grid, among its choices;
 * in an aggregating study (``aggregate=`` or ``repeats > 1``), it belongs to a complete
   group: the design measured at every value of every aggregated input and at every
   repeat ``1..repeats``, exactly once each. The group becomes one trial whose values
@@ -22,6 +24,7 @@ import logging
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import product
 from typing import TYPE_CHECKING, Any
 
@@ -80,16 +83,26 @@ class SeedSpec:
             return None
         return [(combo, rep) for combo in combos for rep in range(1, self.repeats + 1)]
 
+    @cached_property
+    def distributions(self) -> dict[str, Any]:
+        """The study's search space: one optuna distribution per searched input."""
+        return {v.name: sweep_var_to_optuna_dist(v) for v in self.searched}
+
+    def contains(self, name: str, value: Any) -> bool:
+        """Whether the study's search space holds *value* for the searched input *name*."""
+        dist = self.distributions[name]
+        try:
+            return bool(dist._contains(dist.to_internal_repr(_plain(value))))  # noqa: SLF001
+        except Exception:  # noqa: BLE001 - a value the distribution cannot hold is outside
+            return False
+
     def make_trial(self, params: dict, values: Sequence[Any]) -> optuna.trial.FrozenTrial:
         return optuna.trial.create_trial(
             params=params,
-            distributions={k: sweep_var_to_optuna_dist(v) for k, v in self._by_name().items()},
+            distributions=self.distributions,
             values=[float(v) for v in values],
             user_attrs={WARM_STARTED: True},
         )
-
-    def _by_name(self) -> dict[str, Any]:
-        return {v.name: v for v in self.searched}
 
 
 @dataclass
@@ -128,6 +141,7 @@ OTHER_CONSTANT = "under other constants"
 UNRECORDED = "with no record of an input the study sets"
 UNSET_BY_STUDY = "that set an input the study does not"
 INCOMPLETE = "outside a complete aggregate group"
+OUTSIDE = "outside the study's search space"
 
 
 @dataclass(frozen=True)
@@ -156,6 +170,10 @@ def _usable(sample: Sample, spec: SeedSpec, left_out: LeftOut) -> bool:
     for var in [*spec.searched, *spec.agg_vars]:
         if var.name not in sample.inputs:
             left_out.add(UNRECORDED, name=var.name)
+            return False
+    for var in spec.searched:
+        if not spec.contains(var.name, sample.inputs[var.name]):
+            left_out.add(OUTSIDE, name=var.name)
             return False
     return True
 
