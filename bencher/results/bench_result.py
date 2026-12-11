@@ -570,6 +570,10 @@ class BenchResult(
         plot_cols.extend(self._regression_section())
 
         # --- Extra panels (user-injected) ---
+        # Held, not warned at once: under `-W error` an immediate warning would stop
+        # the panels after a failed one and every report section below. Released at
+        # the end, once the whole report is built.
+        failures = _HeldRenderFailures()
         if extra_panels:
             for ep in extra_panels:
                 try:
@@ -582,9 +586,7 @@ class BenchResult(
                     else:
                         plot_cols.append(ep)
                 except Exception as exc:  # noqa: BLE001 - a failed panel shows as a pane
-                    plot_cols.append(
-                        report_render_failure(f"Extra panel '{_callback_name(ep)}'", exc)
-                    )
+                    plot_cols.append(failures.report(f"Extra panel '{_callback_name(ep)}'", exc))
 
         # --- The sample itself: rerun viewer, images, videos ---
         # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
@@ -668,6 +670,7 @@ class BenchResult(
         if not (pane_group and _says_nothing_to_show(grid)):
             plot_cols.append(grid)
         plot_cols.append(self.bench_cfg.to_post_description())
+        failures.release()
         return plot_cols
 
     def _pane_group_section(self, kwargs: dict[str, Any]) -> list[pn.viewable.Viewable]:
