@@ -579,11 +579,19 @@ def __getattr__(name: str) -> _Any:
         # Looked up on first use: importing importlib.metadata at module scope made a
         # bare ``import bencher`` about six times slower. The distribution is holobench.
         from importlib import metadata
+        from pathlib import Path
 
         try:
-            value = metadata.version("holobench")
+            dist = metadata.distribution("holobench")
         except metadata.PackageNotFoundError:  # a source tree, not installed
             value = "0+unknown"
+        else:
+            value = dist.version
+            # A checkout on sys.path can shadow another installed holobench. A regular
+            # install lists its own bencher/__init__.py; an editable one lists only a .pth.
+            own = [f for f in dist.files or () if f.as_posix() == "bencher/__init__.py"]
+            if own and Path(dist.locate_file(own[0])).resolve() != Path(__file__).resolve():
+                value = "0+unknown"
     elif not name.startswith("__"):
         # A submodule not imported yet: the eager __init__ imported nearly all of them,
         # so ``bencher.results.foo`` worked without an explicit import.

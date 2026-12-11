@@ -74,6 +74,33 @@ def test_dunder_version_matches_metadata() -> None:
     assert bencher.__version__ == PROJECT["version"]
 
 
+class _OtherInstall:
+    """A holobench install whose ``bencher`` package is not the imported one."""
+
+    version = "9.9.9"
+
+    def __init__(self, site: Path) -> None:
+        import importlib.metadata
+
+        self._site = site
+        self.files = [importlib.metadata.PackagePath("bencher/__init__.py")]
+
+    def locate_file(self, path: object) -> Path:
+        return self._site / str(path)
+
+
+def test_a_checkout_does_not_report_the_version_of_another_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import importlib.metadata
+
+    import bencher
+
+    monkeypatch.delitem(vars(bencher), "__version__", raising=False)
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda _: _OtherInstall(tmp_path))
+    assert bencher.__version__ == "0+unknown"
+
+
 def test_every_dev_environment_installs_the_full_extra() -> None:
     """The test suite and the examples need the plotting stack."""
     for name, env in PYPROJECT["tool"]["pixi"]["environments"].items():
