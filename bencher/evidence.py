@@ -1324,6 +1324,9 @@ def _summary(comparison: dict) -> str:
     ]
     if unclear := counts.get(_CHANGED_SIZE_NOT_CLEAR, 0):
         parts.append(f"{unclear} changed (size not clear)")
+    if apart := counts.get("not comparable", 0):
+        reasons = sorted({m["reason"] for m in metrics if m.get("reason")})
+        parts.append(f"{apart} not comparable ({', '.join(reasons)})")
     text = "metrics: " + ", ".join(parts)
     # Each metric judges each cell, so with two metrics a cell gives two cell results.
     unit = "cell results" if sum(bool(m.get("cells_total")) for m in metrics) > 1 else "cells"
@@ -1403,8 +1406,9 @@ def _worst_cell_line(metric: dict) -> str | None:
 
 
 def unpaired_warnings(comparison: dict) -> list[str]:
-    """One message per metric that only one side declares."""
+    """One message per metric, or per point, that only one side has."""
     unpaired = comparison.get("unpaired", {})
+    points = unpaired.get("points", {})
     return [
         *(
             f"`{name}` is only in the candidate, so it has no baseline to compare against"
@@ -1413,6 +1417,14 @@ def unpaired_warnings(comparison: dict) -> list[str]:
         *(
             f"`{name}` is only in the baseline, so the candidate does not measure it"
             for name in unpaired.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the baseline, so the verdict leaves it out"
+            for label in points.get("baseline_only", [])
+        ),
+        *(
+            f"point `{label}` is only in the candidate, so the verdict leaves it out"
+            for label in points.get("candidate_only", [])
         ),
     ]
 

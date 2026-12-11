@@ -31,17 +31,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import xarray as xr
 
 from bencher.change_stats import (
     _NOT_JUDGED,
     IMPROVED,
+    NOT_COMPARABLE,
     REGRESSED,
     _cell_changes,
     change_between,
     not_comparable,
 )
 from bencher.claims import evaluate_claim, outcome_to_dict
+from bencher.history import (
+    _concat_keep_dim_coords,
+    _grid_against_points,
+    _keep_shared_points,
+    _points_only_one_side_holds,
+)
 from bencher.regression import (
     _finite_or_none,
     detect_regressions,
@@ -53,6 +59,7 @@ from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
+    import xarray as xr
 
     from bencher.bench_cfg import BenchRunCfg
     from bencher.regression import RegressionResult
@@ -278,6 +285,37 @@ def _change(
     return change_between(base_ds[reg.variable], cand_ds[reg.variable], reg.direction, margin)
 
 
+_NO_SHARED_POINT = "no shared point"
+_GRID_AGAINST_POINTS = "a grid against a points list; sweep both sides the same way"
+
+
+def _margin_of_run(run_cfg: BenchRunCfg) -> float:
+    return float(run_cfg.regression_percentage)
+
+
+def _not_comparable_metric(rv: Any, reason: str, margin: float) -> dict:
+    """A metric with no verdict, because the sides share nothing to compare."""
+    direction = getattr(rv, "direction", OptDir.none)
+    return {
+        "variable": rv.name,
+        "baseline_value": None,
+        "current_value": None,
+        "change_percent": None,
+        "direction": getattr(direction, "value", str(direction)),
+        "method": None,
+        "regressed": False,
+        "verdict": NOT_COMPARABLE,
+        "reason": reason,
+        "change": not_comparable(reason, margin),
+        "cells": [],
+        "cells_total": 0,
+        "cells_regressed": 0,
+        "cells_improved": 0,
+        "cells_size_unclear": 0,
+        "cells_not_judged": 0,
+    }
+
+
 def compare_results(
     baseline: BenchResult, candidate: BenchResult, *, run_cfg: BenchRunCfg | None = None
 ) -> dict:
@@ -319,17 +357,26 @@ def compare_results(
         ``changed, size not clear`` when a cell's interval clears 0 on the bad side and
         reaches past the margin while its mean does not pass it (not a regression: it never fails
         a run); else ``improved`` when the mean or any cell improved; else
-        ``unchanged``. ``summary`` counts the metrics by verdict.
+        ``unchanged``. When the two sides swept points lists that share no point,
+        the verdict is ``not comparable`` with ``reason: "no shared point"``; when
+        one side is a grid and the other a points list over the same inputs, the
+        reason says so.
+        ``summary`` counts the metrics by verdict, with one key for each verdict.
         ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
-        each input cell with a candidate sample (a cell the baseline lacks is
-        ``not judged``; empty with fewer than 2 cells): ``inputs``,
+        each input cell with a candidate sample (a grid cell the baseline lacks is
+        ``not judged``; a point only one side measured is left out, see
+        ``unpaired``; empty with fewer than 2 cells): ``inputs``,
         ``n_baseline``, ``n_candidate``, ``baseline_mean``, ``mean_diff``,
         ``change_percent``, ``ci_low``/``ci_high`` at ``ci_level``, ``noise`` and
         ``verdict``. ``cells_total``, ``cells_regressed``, ``cells_improved``,
         ``cells_size_unclear`` and ``cells_not_judged`` count them.
 
         ``unpaired`` is ``{"candidate_only": [...], "baseline_only": [...]}``: the
-        names of the scalar metrics that only one side declares.
+        names of the scalar metrics that only one side declares. When the sides
+        swept other points lists, the verdict, the intervals and the cells use only
+        the points that both sides measured, and ``unpaired`` also has ``"points"``:
+        ``{"baseline_only": [...], "candidate_only": [...]}``, the labels of the
+        points that were left out.
 
         ``change`` on each metric estimates the move from the data alone (see
         :mod:`bencher.change_stats`): ``mean_diff`` (candidate - baseline), its
@@ -373,11 +420,24 @@ def compare_results(
 
     base_ds = _snapshot_ds(baseline)
     cand_ds = _snapshot_ds(candidate)
-    combined = xr.concat([base_ds, cand_ds], dim="over_time", join="outer")
-    combined = combined.assign_coords(over_time=["baseline", "candidate"])
-
-    # detect_regressions only inspects bench_cfg.result_vars; reuse candidate's.
-    report = detect_regressions(combined, candidate.bench_cfg, run_cfg)
+    names = [rv.name for rv in shared]
+    left_out = _points_only_one_side_holds(base_ds, cand_ds, names)
+    # One filter for detection, the cells and the change record: only the points that
+    # both sides measured, so the count behind the family-wise level, the cells
+    # judged and the intervals shown agree. Claims still see every point.
+    base_pts, cand_pts, no_shared_point = _keep_shared_points(base_ds, cand_ds, names)
+    apart_reason = _NO_SHARED_POINT if no_shared_point else None
+    results: list[RegressionResult] = []
+    if _grid_against_points(base_ds, cand_ds):
+        # A grid and a points list cannot be stacked on one axis: no verdict.
+        apart_reason = _GRID_AGAINST_POINTS
+    if apart_reason is None:
+        # Keep each point's input coords one-dimensional, so the detector sees the
+        # points dims.
+        combined = _concat_keep_dim_coords(base_pts, cand_pts)
+        combined = combined.assign_coords(over_time=["baseline", "candidate"])
+        # detect_regressions only inspects bench_cfg.result_vars; reuse candidate's.
+        results = detect_regressions(combined, candidate.bench_cfg, run_cfg).results
 
     # The candidate declares what the change is meant to make true. Judging the
     # baseline by the same claim, where it has the metric, shows whether the
@@ -401,18 +461,18 @@ def compare_results(
     counts = {"improved": 0, "regressed": 0, _CHANGED_SIZE_NOT_CLEAR: 0, "unchanged": 0}
     regressed_cells: dict[str, list[dict]] = {}
     unclear_cells: dict[str, list[dict]] = {}
-    for r in report.results:
+    for r in results:
         if r.cell is not None and r.regressed:
             regressed_cells.setdefault(r.variable, []).append(r.cell)
         elif r.cell is not None and r.size_unclear:
             unclear_cells.setdefault(r.variable, []).append(r.cell)
-    for r in report.results:
+    for r in results:
         if r.cell is not None:  # one metric per variable; cells are details of it
             continue
         cells = _cells(
             r,
-            base_ds,
-            cand_ds,
+            base_pts,
+            cand_pts,
             run_cfg,
             regressed_cells.get(r.variable, []),
             unclear_cells.get(r.variable, []),
@@ -435,7 +495,7 @@ def compare_results(
             "method": r.method,
             "regressed": verdict == "regressed",
             "verdict": verdict,
-            "change": _change(r, base_ds, cand_ds, run_cfg),
+            "change": _change(r, base_pts, cand_pts, run_cfg),
             "cells": cells,
             "cells_total": len(cells),
             "cells_regressed": cell_verdicts.count(REGRESSED),
@@ -450,7 +510,16 @@ def compare_results(
                 "candidate": claim["candidate"],
             }
         metrics.append(metric)
+    if apart_reason is not None:
+        # The sides measured other points, or one is a grid and the other a points
+        # list: there is nothing to pair, so no verdict.
+        for rv in shared:
+            counts[NOT_COMPARABLE] = counts.get(NOT_COMPARABLE, 0) + 1
+            metrics.append(_not_comparable_metric(rv, apart_reason, _margin_of_run(run_cfg)))
 
+    unpaired: dict[str, Any] = {"candidate_only": candidate_only, "baseline_only": baseline_only}
+    if left_out["baseline_only"] or left_out["candidate_only"]:
+        unpaired["points"] = left_out
     return {
         "schema_version": SCHEMA_VERSION,
         "baseline": {
@@ -464,7 +533,7 @@ def compare_results(
         "metrics": metrics,
         "summary": counts,
         "claims": claims,
-        "unpaired": {"candidate_only": candidate_only, "baseline_only": baseline_only},
+        "unpaired": unpaired,
     }
 
 

@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coordinate along it. The worker and the sample cache get the real inputs. A cell of a
   points sweep is written as its label (`inflation=0.3, speed=0.5`). Units come from the
   worker's inputs; there is no `units=` argument.
+- `over_time` histories take points sweeps. A run with a changed points list joins the
+  same history; a point that a run did not measure is empty (NaN) in that run.
+  Regression detection takes the mean over the points that every run measured, and
+  judges each point on the runs that hold it.
+- `bencher compare` of two points results uses the points that both sides measured and
+  lists the others in `unpaired.points`. With no shared point, or a grid on one side and
+  a points list on the other, the metric's `verdict` is `not comparable`, with a
+  `reason`; `summary` and the first line of `evidence.md` count it.
 - `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
   source tree that is not installed, or that shadows another installed copy). bencher
   reads it on first use, so
