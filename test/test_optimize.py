@@ -1145,7 +1145,10 @@ class TestOptimizeResultSamples:
         seeded = [t for t in second.study.trials if t.user_attrs.get(WARM_STARTED)]
         seeded_xy = sorted((t.params["x"], t.params["y"]) for t in seeded)
         first_xy = sorted((t.params["x"], t.params["y"]) for t in first.study.trials)
-        assert seeded_xy == pytest.approx(first_xy)
+        # approx takes a flat list: it raises on nested tuples once a value differs.
+        assert [v for xy in seeded_xy for v in xy] == pytest.approx(
+            [v for xy in first_xy for v in xy]
+        )
 
     def test_warm_start_says_so_when_a_points_result_gives_no_trial(self, caplog):
         bench = bn.Bench("opt_points_warm_none", Sphere(), run_cfg=_no_cache_run_cfg())
