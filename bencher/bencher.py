@@ -1643,50 +1643,55 @@ class Bench(BenchPlotServer):
         run_cfg_for_cache = deepcopy(run_cfg)
         run_cfg_for_cache.overwrite_sample_cache = False
         self.sample_cache = self.init_sample_cache(run_cfg_for_cache)
+        try:
+            # --- determine optimisation directions --------------------------
+            targets = bench_cfg.optuna_targets(as_var=True)
+            if not targets:
+                logger.warning(
+                    "No result variables with an optimization direction found. "
+                    "Skipping optimization. Set direction=OptDir.minimize or "
+                    "OptDir.maximize on your ResultFloat to enable optimization."
+                )
+                return None
+            directions = [t.direction for t in targets]
+            target_names = [t.name for t in targets]
 
-        # --- determine optimisation directions --------------------------
-        targets = bench_cfg.optuna_targets(as_var=True)
-        if not targets:
-            logger.warning(
-                "No result variables with an optimization direction found. "
-                "Skipping optimization. Set direction=OptDir.minimize or "
-                "OptDir.maximize on your ResultFloat to enable optimization."
-            )
-            return None
-        directions = [t.direction for t in targets]
-        target_names = [t.name for t in targets]
-
-        # --- create study -----------------------------------------------
-        if sampler is None:
-            sampler = optuna.samplers.TPESampler()
-        study = optuna.create_study(
-            sampler=sampler,
-            directions=directions,
-            study_name=title,
-        )
-
-        # --- warm-start from cache / prior results ----------------------
-        n_warm = 0
-        if warm_start:
-            n_warm = self._warm_start_from_cache(
-                study, bench_cfg, input_vars_in, constant_inputs, target_names
+            # --- create study -----------------------------------------------
+            if sampler is None:
+                sampler = optuna.samplers.TPESampler()
+            study = optuna.create_study(
+                sampler=sampler,
+                directions=directions,
+                study_name=title,
             )
 
-        # --- run optimisation -------------------------------------------
-        objective = self._make_optuna_objective(
-            optuna_vars,
-            constant_inputs,
-            target_names,
-            bench_cfg.tag,
-            agg_vars=agg_vars,
-            agg_callable=agg_callable,
-            repeats=repeats,
-        )
-        study.optimize(objective, n_trials=n_trials, catch=catch)
+            # --- warm-start from cache / prior results ----------------------
+            n_warm = 0
+            if warm_start:
+                n_warm = self._warm_start_from_cache(
+                    study, bench_cfg, input_vars_in, constant_inputs, target_names
+                )
 
-        # --- clean up cache -------------------------------------------------
-        logger.info(self.sample_cache.stats())
-        self.sample_cache.close()
+            # --- run optimisation -------------------------------------------
+            objective = self._make_optuna_objective(
+                optuna_vars,
+                constant_inputs,
+                target_names,
+                bench_cfg.tag,
+                agg_vars=agg_vars,
+                agg_callable=agg_callable,
+                repeats=repeats,
+            )
+            study.optimize(objective, n_trials=n_trials, catch=catch)
+
+            # --- clean up cache -------------------------------------------------
+            logger.info(self.sample_cache.stats())
+            self.sample_cache.close()
+        finally:
+            # Close the sample cache also when the study raises or returns early,
+            # as run_sweep does; the next call on this Bench opens it again.
+            if self.sample_cache is not None:
+                self.sample_cache.close_db()
 
         result = OptimizeResult(
             study=study,
