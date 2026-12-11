@@ -95,9 +95,13 @@ def _says_nothing_to_show(panes: pn.layout.ListPanel) -> bool:
 
 def _callback_name(cb: Callable) -> str:
     """A readable name for a plot callback, also when ``add_plot_callback`` wrapped it in a partial."""
+    # The object's own __name__ first, then the wrapped function's. repr() only as
+    # the fallback: a getattr default is evaluated first, and a __repr__ that
+    # raises would then escape the failure handler that calls this.
+    name = getattr(cb, "__name__", None)
+    if isinstance(name, str):
+        return name
     func = getattr(cb, "func", cb)
-    # repr() only as the fallback: a getattr default is evaluated first, and a
-    # __repr__ that raises would then escape the failure handler that calls this.
     name = getattr(func, "__name__", None)
     return name if isinstance(name, str) else repr(func)
 

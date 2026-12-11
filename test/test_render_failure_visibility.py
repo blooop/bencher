@@ -398,6 +398,24 @@ class TestExtraPanelFailureName(unittest.TestCase):
         texts = "\n".join(_pane_texts(panel))
         assert "Extra panel 'bad_repr_panel' failed to render" in texts
 
+    def test_own_name_wins_over_an_unnamed_func_attribute(self):
+        class _Unnamed:
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        class _NamedWithFunc:
+            __name__ = "named_panel"
+            func = _Unnamed()
+
+            def __call__(self, _res):
+                raise RuntimeError("synthetic panel failure")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_NamedWithFunc()])
+        texts = "\n".join(_pane_texts(panel))
+        assert "Extra panel 'named_panel' failed to render" in texts
+
 
 if __name__ == "__main__":
     unittest.main()
