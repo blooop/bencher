@@ -64,8 +64,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   `reports_dir`. Run with `bn.run(..., report_directory="<reports_dir>/<tag>")`, or write
   the JSON with `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`.
 - A light install has no HTML report. `bn.run` skips the show with one log line and
-  returns the results. `save`, `publish` and `report_directory` stop the run with an
-  error before the first sample. The `adaptive` regression method skips its drift test
+  returns the results. `save`, `publish`, `report_directory`, `publication` and
+  `BENCHER_REPORT_DIR` stop the run with an error before the first sample. The `adaptive` regression method skips its drift test
   (it needs scipy) and still runs its step test.
 
 ## Rules for every benchmark

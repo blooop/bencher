@@ -87,7 +87,10 @@ Benchable = BenchableV1 | BenchableV2
 
 # bn.run with a sampling_context shows the report only after BenchRunner.run returns.
 # It sets this to that show, so the light-install check in BenchRunner.run sees it too.
-_show_after_run: ContextVar[bool | str | ShowMode] = ContextVar("_show_after_run", default=False)
+# BenchRunner.run takes the value and clears it, so a nested run judges its own show.
+_show_after_run: ContextVar[bool | str | ShowMode | None] = ContextVar(
+    "_show_after_run", default=None
+)
 
 # What each request is, and the option that runs without it.
 _REPORT_REQUESTS = {
@@ -532,9 +535,19 @@ class BenchRunner:
             if report_directory is not None or publication is not None
             else None
         )
+        show_after_run = _show_after_run.get()
+        _show_after_run.set(None)
+        requested_show = show if show_after_run is None else show_after_run
+        if (
+            not show_disabled_by_env()
+            and normalize_show(requested_show) == "published"
+            and not publish
+        ):
+            # Checked before the sweep, so a light install that drops the show checks it too.
+            raise ValueError("show='published' requires publish=True")
         if _light_install_skips_show(
             save=save,
-            show=_show_after_run.get() or show,
+            show=requested_show,
             export=complete_report is not None,
             # A Publisher's errors are logged and the run goes on (show_publish), so
             # only the other publishers stop the run.

@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import pickle
+import re
 import subprocess
 import sys
 import textwrap
@@ -33,6 +34,7 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+import bencher as bn
 from bencher.optional_deps import FULL_INSTALL_COMMAND, HEAVY_PACKAGES
 
 HEAVY = tuple(sorted(HEAVY_PACKAGES))
@@ -474,7 +476,8 @@ def test_a_light_install_skips_the_show_with_one_line_and_returns_the_results(
     env = {**core_env, "BENCHER_NO_SHOW": "", "BROWSER": "true"}
     proc = _run([sys.executable, "-c", REPORT_PROBE.format(kwargs=kwargs)], tmp_path, env)
     assert proc.returncode == 0, proc.stderr
-    assert "RESULTS=" in proc.stderr, proc.stderr
+    (count,) = re.findall(r"RESULTS=(\d+)", proc.stderr)
+    assert int(count) > 0, proc.stderr
     assert proc.stderr.count(f"report needs `{FULL_INSTALL_COMMAND}`") == 1, proc.stderr
     assert proc.stderr.index("report needs") < proc.stderr.index("WORKER-CALL"), proc.stderr
 
@@ -537,17 +540,22 @@ OVER_TIME_PROBE = textwrap.dedent(
     import bencher as bn
 
 
+    OFFSET = 0.0
+
+
     class Cfg(bn.ParametrizedSweep):
         x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
         y = bn.ResultFloat()
 
         def benchmark(self):
             print("WORKER-CALL", file=sys.stderr, flush=True)
-            self.y = self.x
+            self.y = self.x + OFFSET
 
 
     bench = Cfg().to_bench()
     for i in range(6):
+        # The last run steps up, so the step test must fire on it.
+        OFFSET = 10.0 if i == 5 else 0.0
         run_cfg = bn.BenchRunCfg(
             over_time=True, regression_detection=True, clear_history=i == 0, auto_plot=False
         )
@@ -571,6 +579,9 @@ def test_a_light_install_checks_over_time_regressions_without_scipy(tmp_path, co
     adaptive = [line for line in proc.stderr.splitlines() if " adaptive " in line]
     assert adaptive, proc.stderr
     assert all("drift=not checked" in line and "z_step=" in line for line in adaptive), adaptive
+    # The step test still judges the run: it fires on the step in the last run.
+    assert any(line.startswith("RUN=6 ") and "fired=step" in line for line in adaptive), adaptive
+    assert not any("fired=step" in line for line in adaptive if not line.startswith("RUN=6 "))
     warning = "drift test only with scipy"
     assert proc.stderr.count(warning) == 1, proc.stderr
     assert proc.stderr.index(warning) < proc.stderr.index("WORKER-CALL"), proc.stderr
@@ -605,3 +616,64 @@ def test_the_drift_check_adds_no_override_warning_on_a_full_install(caplog):
     with caplog.at_level(logging.WARNING):
         warn_if_drift_test_unavailable(run_cfg)
     assert caplog.text == ""
+
+
+@pytest.fixture(name="light_runner")
+def light_install_runner(monkeypatch):
+    """BenchRunner in this process, with the report packages marked as absent."""
+    from bencher import bench_runner
+
+    monkeypatch.setattr(bench_runner, "PLOTTING_INSTALLED", False)
+    monkeypatch.delenv("BENCHER_NO_SHOW", raising=False)
+    return bench_runner
+
+
+class _LightCfg(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+    y = bn.ResultFloat()
+
+    def benchmark(self):
+        self.y = self.x
+
+
+def _light_bench(name, nested=None):
+    import bencher as bn
+
+    def example(run_cfg=None):
+        if nested is not None:
+            nested()
+        bench = bn.Bench(name, _LightCfg(), run_cfg=run_cfg)
+        bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+        return bench
+
+    return example
+
+
+def test_a_nested_run_judges_its_own_show_not_the_outer_one(light_runner, caplog):
+    """An outer bn.run's show must not make a nested show=False run warn or stop."""
+    import contextlib
+
+    import bencher as bn
+
+    def inner():
+        bn.BenchRunner(_light_bench("inner_bench")).run(show=False, save=False)
+
+    outer = _light_bench("outer_bench", nested=inner)
+    with caplog.at_level(logging.WARNING):
+        bn.run(outer, show="html", sampling_context=contextlib.nullcontext(), cache_samples=False)
+    assert caplog.text.count("report needs") == 1, caplog.text
+
+
+def test_a_light_install_still_rejects_published_without_publish(light_runner):
+    """show='published' needs publish=True on every install, before the first sample."""
+    import bencher as bn
+
+    sampled = []
+
+    def example(run_cfg=None):
+        sampled.append(run_cfg)
+        return _light_bench("published_bench")(run_cfg)
+
+    with pytest.raises(ValueError, match="requires publish=True"):
+        bn.BenchRunner(example).run(show="published", publish=False, save=False)
+    assert sampled == []

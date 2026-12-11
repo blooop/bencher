@@ -163,3 +163,16 @@ def test_guide_names_the_settings_that_keep_cache_and_history():
     guide = _guide_one_line()
     assert "`cache_samples=True`" in guide
     assert "`over_time=True`" in guide
+
+
+def test_guide_names_every_option_that_stops_a_light_install_run():
+    """Each report export stops a light-install run; the guide lists each one."""
+    guide = _guide_one_line()
+    for option in (
+        "`save`",
+        "`publish`",
+        "`report_directory`",
+        "`publication`",
+        "`BENCHER_REPORT_DIR`",
+    ):
+        assert option in guide

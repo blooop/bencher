@@ -212,6 +212,8 @@ def run(
         # The optimise step adds its plots to the report, so it needs panel too.
         if not (optional_deps.OPTUNA_INSTALLED and optional_deps.PLOTTING_INSTALLED):
             # Raise here, before any sample: after the sweep the samples would be lost.
+            if bench_to_close is not None:
+                bench_to_close.close()
             raise optional_deps.FullInstallRequiredError(
                 f"bencher: optimise={optimise} needs optuna and the report packages, and "
                 f"they need `{optional_deps.FULL_INSTALL_COMMAND}`. Nothing was sampled. "
