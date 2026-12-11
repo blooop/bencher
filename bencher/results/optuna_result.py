@@ -284,6 +284,12 @@ class OptunaResult(BenchResultBase):
             df = _aggregate_non_optimized(df, opt_vars, non_opt_vars, target_names)
             trial_vars = opt_vars
 
+        if any(isinstance(iv, PointsSweep) for iv in self.bench_cfg.input_vars):
+            # A points result pads a point that has fewer repeats than the largest
+            # with rows that hold no result at all: those rows are not samples.
+            result_cols = [rv.name for rv in self.bench_cfg.result_vars if rv.name in df.columns]
+            if result_cols:
+                df = df[~df[result_cols].isna().all(axis=1)]
         rows_before = len(df)
         has_nan = df.isna().any(axis=1)
         nan_columns = [str(c) for c in df.columns if df.loc[has_nan, c].isna().any()]
