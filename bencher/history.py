@@ -434,10 +434,13 @@ def _keep_shared_points(
     One filter for every part of a compare, so the cells counted for the
     family-wise level, the cells judged and the cells shown are the same. Returns
     ``(base, cand, no_shared_point)``; *no_shared_point* is True when a shared
-    points dim has no point that both sides hold.
+    points dim has no point that both sides hold, or when both sides have a points
+    dim of one name whose points set other inputs (each label names its inputs).
     """
-    no_shared_point = False
-    for dim in sorted(_shared_points_dims(base, cand), key=str):
+    shared = _shared_points_dims(base, cand)
+    on_both = {d for d, _ in _points_dims(base)} & {d for d, _ in _points_dims(cand)}
+    no_shared_point = bool(on_both - shared)
+    for dim in sorted(shared, key=str):
         both = _held_points(base, dim, names) & _held_points(cand, dim, names)
         no_shared_point |= not both
         base = base.isel({dim: np.array([v in both for v in base[dim].values.tolist()])})
