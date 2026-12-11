@@ -9,7 +9,7 @@ another tool. The full docs are at https://bencher.readthedocs.io/en/latest/.
 
 Use a bencher benchmark when the result will be run again, compared over time, or shown
 to other people. The reader then gets the report layout they know, and the next run
-reuses the cache and the history.
+reuses the sample cache (`cache_samples=True`) and the history (`over_time=True`).
 
 Use your own tools for a one-off exploratory question. Read the xarray dataset that a
 bencher result holds, and analyse it with pandas, xarray or plain Python:
@@ -32,8 +32,8 @@ bencher sweeps a Cartesian grid of inputs. Keep the grid for questions that are 
 For other shapes:
 
 - Search for the best inputs (adaptive search): `bench.optimize(n_trials=50, repeats=3)`
-  runs an Optuna study with no grid and returns an `OptimizeResult` (`best_params`,
-  `best_value`). It needs `pip install "holobench[full]"` and a result variable with
+  runs an Optuna study with no grid and returns an `OptimizeResult`: `best_params` and
+  `best_value` for one objective, `best_trials` for two or more. It needs `pip install "holobench[full]"` and a result variable with
   `direction=bn.OptDir.minimize` or `maximize`.
 - Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
   runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
@@ -51,6 +51,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   working tree, and writes `evidence.md` and `comparison.json` into `--out` (default
   `./bencher-ab/`). The first line of `bencher-ab/evidence.md` is the verdict:
   ``**bencher A/B:** 1 improved, 0 regressed, 0 unchanged — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
+  The bench file must exist on the base revision: commit a new bench first and pass that
+  commit as `--base`. Give each concurrent run its own `--out`.
 - `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
   diffs two saved results with the same output.
 - A claim on a result variable states what must be true, judged on the worst sample:
@@ -64,10 +66,13 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 
 ## Rules for every benchmark
 
-- Set `repeats` for a function with noise: `bn.run(example_fn, repeats=5)`. One sample is
-  not a result.
+- Pass `show=False` in a script: the default `show=True` starts a report server and
+  waits for Enter.
+- Set `repeats` for a function with noise: `bn.run(example_fn, repeats=5, show=False)`.
+  One sample is not a result.
 - Make each independent parameter its own sweep variable; bencher builds the grid.
 - For history and regression checks, keep each run on the same history:
-  `bn.run(example_fn, repeats=5, over_time=True, run_cfg=bn.BenchRunCfg(regression_detection=True))`.
+  `bn.run(example_fn, repeats=5, over_time=True, show=False,
+  run_cfg=bn.BenchRunCfg(regression_detection=True))`.
 
 `bencher guide` prints this file.
