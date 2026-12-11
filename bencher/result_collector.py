@@ -247,15 +247,18 @@ class ResultCollector:
         """Close any open cache instances. Safe to call multiple times.
 
         If one close raises, the other cache still closes and the error propagates.
+        If both raise, the history error propagates with the benchmark_inputs
+        error as its ``__context__``.
+        A cache whose close raised stays attached, so a later call retries it.
         """
-        benchmark_cache, self._benchmark_cache = self._benchmark_cache, None
-        history_cache, self._history_cache = self._history_cache, None
         try:
-            if benchmark_cache is not None:
-                benchmark_cache.close()
+            if self._benchmark_cache is not None:
+                self._benchmark_cache.close()
+                self._benchmark_cache = None
         finally:
-            if history_cache is not None:
-                history_cache.close()
+            if self._history_cache is not None:
+                self._history_cache.close()
+                self._history_cache = None
 
     def __enter__(self) -> Self:
         return self

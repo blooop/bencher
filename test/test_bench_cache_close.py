@@ -2,6 +2,7 @@
 
 import gc
 import warnings
+import weakref
 
 import pytest
 
@@ -168,20 +169,31 @@ def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
 
 def test_sample_cache_closes_when_a_collector_cache_close_raises(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    bench = FlakySweep().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
+    # Collect connections that earlier tests left open, so only this test's count.
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        bench = FlakySweep().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
+        # A weak reference, so that only the bench keeps the collector alive.
+        collector_ref = weakref.ref(bench._collector)
 
-    real_close_caches = bench._collector.close_caches
+        def _close_then_raise() -> None:
+            # Close the real caches first, so the fake failure leaves no open
+            # connection for garbage collection to report in a later test.
+            ResultCollector.close_caches(collector_ref())
+            raise OSError("collector close failed")
 
-    def _close_then_raise() -> None:
-        # Close the real caches first, so the fake failure leaves no open
-        # connection for garbage collection to report in a later test.
-        real_close_caches()
-        raise OSError("collector close failed")
+        # The context undoes the patch before the check below; otherwise the patch
+        # keeps the collector alive and a leak shows only after this test.
+        with monkeypatch.context() as patch:
+            patch.setattr(bench._collector, "close_caches", _close_then_raise)
+            with pytest.raises(OSError, match="collector close failed"):
+                bench.plot_sweep("sample_close_after_collector_error")
+            assert not _sample_cache_is_open(bench)
 
-    monkeypatch.setattr(bench._collector, "close_caches", _close_then_raise)
-    with pytest.raises(OSError, match="collector close failed"):
-        bench.plot_sweep("sample_close_after_collector_error")
-    assert not _sample_cache_is_open(bench)
+        del bench
+        gc.collect()
+    assert _resource_warnings(caught) == []
 
 
 def _diskcache_is_open(cache) -> bool:
@@ -207,8 +219,30 @@ def test_close_caches_closes_the_history_cache_when_the_benchmark_cache_close_ra
     with pytest.raises(OSError, match="benchmark cache close failed"):
         collector.close_caches()
     assert not _diskcache_is_open(history_cache)
-    assert collector._benchmark_cache is None
     assert collector._history_cache is None
+
+
+def test_close_caches_keeps_a_cache_whose_close_failed_so_a_later_call_retries(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    collector = ResultCollector()
+    benchmark_cache = collector.get_benchmark_cache()
+    benchmark_cache.check()  # open the sqlite connection
+
+    def _raise() -> None:
+        raise OSError("benchmark cache close failed")
+
+    monkeypatch.setattr(benchmark_cache, "close", _raise)
+    try:
+        with pytest.raises(OSError, match="benchmark cache close failed"):
+            collector.close_caches()
+        assert collector._benchmark_cache is benchmark_cache
+    finally:
+        monkeypatch.undo()
+    collector.close_caches()
+    assert not _diskcache_is_open(benchmark_cache)
+    assert collector._benchmark_cache is None
 
 
 class FlakyObjective(bn.ParametrizedSweep):
@@ -236,6 +270,9 @@ class NoDirection(bn.ParametrizedSweep):
 def test_failed_optimize_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
+    # Collect connections that tests in other files leave open, so only this
+    # test's connections count.
+    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = FlakyObjective().to_bench(run_cfg)
