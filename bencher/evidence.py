@@ -59,7 +59,7 @@ from bencher.change_stats import (
     unpaired_change,
 )
 from bencher.claims import Claim, Threshold, Within
-from bencher.report_export import _snapshot_ds, compare_results
+from bencher.report_export import _json_default, _snapshot_ds, compare_results
 from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label
 
 if TYPE_CHECKING:
@@ -2008,7 +2008,9 @@ def write_evidence(
     if json_path is not None:
         written_json = Path(json_path)
         written_json.parent.mkdir(parents=True, exist_ok=True)
-        written_json.write_text(json.dumps(comparison, indent=2), encoding="utf-8")
+        written_json.write_text(
+            json.dumps(comparison, indent=2, default=_json_default), encoding="utf-8"
+        )
 
     pngs: dict[str, Path] = {}
     if png_dir is not None:

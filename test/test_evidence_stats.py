@@ -728,3 +728,21 @@ def test_a_one_cell_grid_gives_no_cells():
     # One cell is the grid mean, which the change record already judges.
     base, cand = _cells_da([[10.0, 10.1, 9.9]], xs=(0,)), _cells_da([[12.0, 12.1, 11.9]], xs=(0,))
     assert _cell_changes(base, cand, "minimize", 10.0) == []
+
+
+def test_the_comparison_json_writes_a_date_or_enum_cell_input(tmp_path, monkeypatch):
+    """A cell input can be a date or an enum; the comparison JSON must still write."""
+    import datetime as dt
+    import enum
+    import json as _json
+
+    from bencher import report_export
+
+    class Color(enum.Enum):
+        RED = "red"
+
+    data = {"metrics": [{"cells": [{"inputs": {"day": dt.date(2026, 1, 2), "c": Color.RED}}]}]}
+    monkeypatch.setattr(report_export, "compare_results", lambda *a, **k: data)
+    path = report_export.comparison_to_json(None, None, tmp_path / "c.json")
+    cell = _json.loads(path.read_text())["metrics"][0]["cells"][0]
+    assert cell["inputs"] == {"day": "2026-01-02", "c": "red"}

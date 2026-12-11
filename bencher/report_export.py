@@ -24,6 +24,7 @@ comparison) leaves it alone, so a reader must tolerate keys it does not know.
 
 from __future__ import annotations
 
+import enum
 import json
 import warnings
 from pathlib import Path
@@ -467,6 +468,17 @@ def compare_results(
     }
 
 
+def _json_default(value: object) -> object:
+    """JSON for a cell input that ``json`` cannot write: an enum's value, a date as ISO text."""
+    if isinstance(value, enum.Enum):
+        return value.value  # json calls this again if the value needs it
+    for name in ("isoformat", "item"):  # a date or datetime; a numpy scalar
+        method = getattr(value, name, None)
+        if callable(method):
+            return method()
+    return str(value)
+
+
 def comparison_to_json(
     baseline: BenchResult,
     candidate: BenchResult,
@@ -479,5 +491,5 @@ def comparison_to_json(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = compare_results(baseline, candidate, run_cfg=run_cfg)
-    path.write_text(json.dumps(data, indent=indent), encoding="utf-8")
+    path.write_text(json.dumps(data, indent=indent, default=_json_default), encoding="utf-8")
     return path
