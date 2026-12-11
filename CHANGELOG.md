@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
 - The API docs no longer list private names (names that start with `_`).
+- **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
+  value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
+  per-sweep summaries only (sampling, call counts, cache size), so the line count no
+  longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
+  lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
+  `logging.getLogger("bencher").setLevel(logging.DEBUG)`. A handler with its own
+  level (for example INFO) must also be set to DEBUG, or it drops those lines.
+- `print_bench_inputs` and `print_bench_results` log at DEBUG too, so at INFO they
+  show nothing.
 
 ### Removed
 - **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
