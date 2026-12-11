@@ -223,8 +223,9 @@ class TimeseriesCollector(bn.ParametrizedSweep):
         description = (
             "Demonstrates an xarray/pandas dataset tracked with over_time=True. "
             "Dataset cells are stored as blob-store paths, so the report renders "
-            "every history point as a labelled per-time grid of curves rather "
-            "than only the latest run."
+            "the history as a labelled per-time grid of curves rather than only "
+            "the latest run. The grid shows at most max_slider_points snapshots "
+            "(10 by default); set it to None to show every snapshot."
         )
         post_description = (
             "Each column of the grid is one time snapshot, labelled with its "
