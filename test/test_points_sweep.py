@@ -496,13 +496,25 @@ def test_optuna_plots_show_the_points_sweep_error():
     assert "cannot become an Optuna study" in text
 
 
-def test_warm_start_warns_when_it_skips_a_points_result(caplog):
+def test_warm_start_seeds_a_study_from_a_points_result():
+    pytest.importorskip("optuna")
+    bench = _bench()
+    bench.plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    opt = bench.optimize(input_vars=["a", "b"], result_vars=["cost"], n_trials=1, plot=False)
+    assert opt.n_warm_start_trials == len(POINTS)
+
+
+def test_warm_start_warns_when_a_points_result_sets_an_input_the_study_lacks(caplog):
     pytest.importorskip("optuna")
     bench = _bench()
     bench.plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
     with caplog.at_level("WARNING", logger="bencher.bencher"):
-        bench.optimize(input_vars=["a", "b"], result_vars=["cost"], n_trials=1)
-    assert any("points sweep 'point'" in r.getMessage() for r in caplog.records)
+        opt = bench.optimize(input_vars=["a"], result_vars=["cost"], n_trials=1, plot=False)
+    assert opt.n_warm_start_trials == 0
+    assert any(
+        "Warm start could not use result 'pts'" in r.getMessage() and "'b'" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 class Color(Enum):
