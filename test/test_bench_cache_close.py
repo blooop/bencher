@@ -6,6 +6,7 @@ import warnings
 import pytest
 
 import bencher as bn
+from bencher.result_collector import ResultCollector
 
 
 class CloseSweep(bn.ParametrizedSweep):
@@ -169,13 +170,45 @@ def test_sample_cache_closes_when_a_collector_cache_close_raises(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     bench = FlakySweep().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
 
-    def _raise() -> None:
+    real_close_caches = bench._collector.close_caches
+
+    def _close_then_raise() -> None:
+        # Close the real caches first, so the fake failure leaves no open
+        # connection for garbage collection to report in a later test.
+        real_close_caches()
         raise OSError("collector close failed")
 
-    monkeypatch.setattr(bench._collector, "close_caches", _raise)
+    monkeypatch.setattr(bench._collector, "close_caches", _close_then_raise)
     with pytest.raises(OSError, match="collector close failed"):
         bench.plot_sweep("sample_close_after_collector_error")
     assert not _sample_cache_is_open(bench)
+
+
+def _diskcache_is_open(cache) -> bool:
+    return getattr(cache._local, "con", None) is not None
+
+
+def test_close_caches_closes_the_history_cache_when_the_benchmark_cache_close_raises(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    collector = ResultCollector()
+    benchmark_cache = collector.get_benchmark_cache()
+    history_cache = collector.get_history_cache()
+    benchmark_cache.check()  # open the sqlite connection of each cache
+    history_cache.check()
+    real_close = benchmark_cache.close
+
+    def _close_then_raise() -> None:
+        real_close()
+        raise OSError("benchmark cache close failed")
+
+    monkeypatch.setattr(benchmark_cache, "close", _close_then_raise)
+    with pytest.raises(OSError, match="benchmark cache close failed"):
+        collector.close_caches()
+    assert not _diskcache_is_open(history_cache)
+    assert collector._benchmark_cache is None
+    assert collector._history_cache is None
 
 
 class FlakyObjective(bn.ParametrizedSweep):
@@ -203,8 +236,6 @@ class NoDirection(bn.ParametrizedSweep):
 def test_failed_optimize_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
-    # Collect what earlier tests left, so only this test's connections count.
-    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = FlakyObjective().to_bench(run_cfg)
