@@ -1069,10 +1069,16 @@ def _residual_sigma(values: np.ndarray) -> float:
 
 
 def drift_test_available() -> bool:
-    """True when scipy is installed, which the adaptive method's drift test needs."""
+    """True when scipy is installed, which the adaptive method's drift test needs.
+
+    Only a missing scipy makes this False. A scipy that is installed but fails to
+    import raises, so a broken install does not look like a light one.
+    """
     try:
         import scipy.stats  # noqa: F401
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").partition(".")[0] != "scipy":
+            raise
         return False
     return True
 

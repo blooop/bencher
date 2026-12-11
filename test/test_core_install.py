@@ -677,3 +677,32 @@ def test_a_light_install_still_rejects_published_without_publish(light_runner):
     with pytest.raises(ValueError, match="requires publish=True"):
         bn.BenchRunner(example).run(show="published", publish=False, save=False)
     assert sampled == []
+
+
+def _fail_scipy_import(monkeypatch, error):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _import(name, *args, **kwargs):
+        if name == "scipy" or name.startswith("scipy."):
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _import)
+
+
+def test_a_missing_scipy_only_skips_the_drift_test(monkeypatch):
+    from bencher.regression import drift_test_available
+
+    _fail_scipy_import(monkeypatch, ModuleNotFoundError("No module named 'scipy'", name="scipy"))
+    assert drift_test_available() is False
+
+
+def test_a_broken_scipy_raises_rather_than_skip_the_drift_test(monkeypatch):
+    """A scipy that is installed but fails to import is an error to show, not a light install."""
+    from bencher.regression import drift_test_available
+
+    _fail_scipy_import(monkeypatch, ImportError("libgfortran.so.5: cannot open shared object"))
+    with pytest.raises(ImportError, match="libgfortran"):
+        drift_test_available()
