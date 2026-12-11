@@ -226,11 +226,13 @@ def light_venv_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return venv
 
 
-def _run(venv: Path, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run(
+    venv: Path, args: list[str], cwd: Path, no_show: str = "1"
+) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
         "PATH": f"{venv / 'bin'}{os.pathsep}{os.environ['PATH']}",
-        "BENCHER_NO_SHOW": "1",
+        "BENCHER_NO_SHOW": no_show,
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     env.pop("PYTHONPATH", None)
@@ -326,3 +328,70 @@ def test_ab_and_compare_work_and_a_heavy_feature_gives_the_full_hint(
     proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], repo)
     assert proc.returncode == 0, proc.stderr
     assert FULL_INSTALL_COMMAND in proc.stdout, proc.stdout
+
+
+_LIGHT_RUN = textwrap.dedent(
+    """
+    import sys
+
+    import bencher as bn
+
+
+    class Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0, bounds=(0, 1), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            print("SAMPLE", file=sys.stderr, flush=True)
+            self.y = self.x
+
+
+    def example(run_cfg=None):
+        bench = bn.Bench("light", Cfg(), run_cfg=run_cfg)
+        bench.plot_sweep(input_vars=["x"], result_vars=["y"])
+        return bench
+
+
+    results = bn.run(example, {kwargs})
+    print(f"RESULTS={{len(results)}}", file=sys.stderr)
+    """
+)
+
+
+@wheel_only
+def test_a_plain_run_on_a_light_install_skips_the_show_and_returns_the_results(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """bn.run shows the report by default; a light install logs one line and goes on."""
+    probe = _LIGHT_RUN.format(kwargs="")
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], tmp_path, no_show="")
+    assert proc.returncode == 0, proc.stderr
+    assert "RESULTS=1" in proc.stderr, proc.stderr
+    assert proc.stderr.count(f"report needs `{FULL_INSTALL_COMMAND}`") == 1, proc.stderr
+    assert "FullInstallRequiredError" not in proc.stderr, proc.stderr
+
+
+@wheel_only
+def test_a_light_install_stops_a_saving_run_before_the_first_sample(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """Saving the report needs the full install; the error comes before any sample."""
+    probe = _LIGHT_RUN.format(kwargs="save=True, show=False")
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], tmp_path, no_show="")
+    assert proc.returncode != 0
+    assert "FullInstallRequiredError" in proc.stderr, proc.stderr
+    assert "save=False" in proc.stderr, proc.stderr
+    assert "SAMPLE" not in proc.stderr, proc.stderr
+
+
+@wheel_only
+def test_a_light_install_stops_an_optimise_run_before_the_first_sample(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """optimise needs optuna, a full-install package: the error comes before any sample."""
+    probe = _LIGHT_RUN.format(kwargs="optimise=3, show=False")
+    proc = _run(light_venv, [str(light_venv / "bin" / "python"), "-c", probe], tmp_path, no_show="")
+    assert proc.returncode != 0
+    assert "FullInstallRequiredError" in proc.stderr, proc.stderr
+    assert "optimise=0" in proc.stderr, proc.stderr
+    assert "SAMPLE" not in proc.stderr, proc.stderr
