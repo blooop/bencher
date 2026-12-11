@@ -9,6 +9,7 @@ from enum import Enum
 import numpy as np
 import pytest
 
+import bencher as bn
 from bencher.worker_job import WorkerJob
 
 
@@ -197,3 +198,43 @@ class TestScalarNormalisation:
 
         grid = _key(_PLAIN | {"a": np.float64(0.3)})
         assert Bench._build_cache_key(_PLAIN, "t") == grid
+
+
+# ── non-ASCII values in the sample-cache key ────────────────────────────────
+
+
+class NonAscii(bn.ParametrizedSweep):
+    drink = bn.StringSweep(["café", "温度"])
+    out = bn.ResultFloat(units="°C")
+
+    def benchmark(self):
+        self.out = float(len(self.drink))
+
+
+class TestNonAsciiKey:
+    """The key hashes a non-ASCII input as UTF-8, as hash_sha1 does for any value."""
+
+    @pytest.mark.parametrize("value", ["café", np.str_("café"), "温度"])
+    def test_key_is_the_utf8_hash_of_the_inputs(self, value):
+        import hashlib
+
+        expected = hashlib.sha1(
+            str(([("drink", str(value))], "t")).encode("utf-8"), usedforsecurity=False
+        ).hexdigest()
+        assert _key({"drink": value}) == expected
+
+    def test_non_ascii_values_keep_separate_keys(self):
+        assert _key({"drink": "café"}) != _key({"drink": "cafe"})
+
+    def test_cached_sweep_with_non_ascii_values_hits_the_cache(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
+        bench = NonAscii().to_bench(run_cfg)
+        bench.plot_sweep("non_ascii_key")
+        assert bench.sample_cache.worker_fn_call_count == 2
+        res = bench.plot_sweep("non_ascii_key")
+        # The counts add up over the two sweeps: the second sweep calls no worker.
+        assert bench.sample_cache.worker_fn_call_count == 2
+        assert bench.sample_cache.worker_cache_call_count == 2
+        assert res.ds["out"].values.ravel().tolist() == [4.0, 2.0]
+        bench.close()
