@@ -43,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The scorecard keeps one record per variable: the first regression that blocks, else
   the first on a young baseline, else the first record. So a regressed cell shows under a
   clean grid mean, and a regression that blocks shows over one that only notifies.
+- **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
+  value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
+  per-sweep summaries only (sampling, call counts, cache size), so the line count no
+  longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
+  lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
+  `logging.getLogger("bencher").setLevel(logging.DEBUG)`. A handler with its own
+  level (for example INFO) must also be set to DEBUG, or it drops those lines.
+- `print_bench_inputs` and `print_bench_results` log at DEBUG too, so at INFO they
+  show nothing.
 
 ### Removed
 - **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
