@@ -60,8 +60,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   number of cells) and the samples on each side:
   `worst cell: obj=mug, speed=2 +15.2%, 99.75% CI [+12.9%, +17.4%], repeat noise only, n=20/20 → regressed (1 of 20 cells regressed)`
 - The margin is `regression_percentage` (default 10%). A cell whose mean moves by less
-  than the margin counts as unchanged, unless its interval clears 0 and reaches past the
-  margin: then it reads `changed, size not clear` (run more repeats to pin the size).
+  than the margin counts as unchanged, unless its interval clears 0 on the bad side and
+  reaches past the margin: then it reads `changed, size not clear` (run more repeats to pin the size).
   That word never fails a run. A compare has one run on each side, so the interval is
   from the repeat noise only (`repeat noise only`): it cannot tell a real change from
   an offset between the two runs (warm-up, machine load), and only the margin absorbs

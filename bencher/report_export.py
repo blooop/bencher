@@ -315,8 +315,8 @@ def compare_results(
 
         ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
         or any cell of the grid did (regression detection checks each cell); else
-        ``changed, size not clear`` when a cell's interval clears 0 and reaches past
-        the margin while its mean does not pass it (not a regression: it never fails
+        ``changed, size not clear`` when a cell's interval clears 0 on the bad side and
+        reaches past the margin while its mean does not pass it (not a regression: it never fails
         a run); else ``improved`` when the mean or any cell improved; else
         ``unchanged``. ``summary`` counts the metrics by verdict.
         ``regressed`` is ``verdict == "regressed"``. ``cells`` has one record for
