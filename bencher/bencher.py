@@ -42,7 +42,11 @@ from bencher.optional_deps import (
     pn,
 )
 from bencher.optuna_conversions import sweep_var_to_suggest
-from bencher.regression import RegressionError, detect_regressions
+from bencher.regression import (
+    RegressionError,
+    detect_regressions,
+    warn_if_drift_test_unavailable,
+)
 from bencher.result_collector import ResultCollector
 from bencher.results.bench_result import BenchResult
 from bencher.results.optimize_result import Aggregation, OptimizeResult
@@ -523,6 +527,7 @@ class Bench(BenchPlotServer):
         aggregate: bool | int | list[str] | None = None,
         agg_fn: AggFn | str = AggFn.MEAN.value,
         auto_plot: bool | None = None,
+        repeats: int | None = None,
     ) -> BenchResult:
         """The all-in-one function for benchmarking and results plotting.
 
@@ -578,6 +583,12 @@ class Bench(BenchPlotServer):
                 defers to ``run_cfg``, setting ``run_cfg.auto_plot = False`` once disables
                 plotting for every ``plot_sweep`` call that uses that config — including calls
                 nested inside benchmark functions you don't control.
+            repeats (int, optional): Number of times to evaluate each parameter combination.
+                ``None`` (default) uses ``run_cfg.repeats``. When set, it overrides
+                ``run_cfg.repeats``, including the count that ``bn.run`` or ``BenchRunner`` set
+                for each level, so leave it ``None`` inside a benchmark function a runner calls.
+                Bencher applies it to a copy of ``run_cfg``; the caller's object keeps its own
+                value.
 
         Returns:
             BenchResult: An object containing all the benchmark data and results
@@ -630,6 +641,10 @@ class Bench(BenchPlotServer):
             else:
                 run_cfg = deepcopy(self.run_cfg)
                 logger.info("Copy run cfg from bench class")
+        if repeats is not None:
+            # Copy so that the caller's run_cfg (or self.run_cfg) keeps its own repeats.
+            run_cfg = deepcopy(run_cfg)
+            run_cfg.repeats = repeats
 
         # Normalize and validate both fault-tolerance knobs here, before any
         # sampling happens. Deferring either check to the end of the run means a
@@ -718,7 +733,9 @@ class Bench(BenchPlotServer):
         const_vars_in = _resolve_point_inputs(
             input_vars_in,
             const_vars_in,
-            explicit_const=const_vars is not None,
+            # Constants that the caller set on the bench are explicit too.
+            explicit_const=const_vars is not None
+            or (self.worker_class_instance is not None and self.const_vars is not None),
             input_cfg=(
                 self.worker_class_instance
                 if self.worker_class_instance is not None
@@ -1001,6 +1018,8 @@ class Bench(BenchPlotServer):
             )
 
         bench_cfg.param.update(run_cfg_values)
+        # Before the first sample, so a light install learns what it skips up front.
+        warn_if_drift_test_unavailable(run_cfg)
         # Not part of any cache key: the file that defines the benchmark, for the
         # by-src and by-path report index (bencher.source_link).
         bench_cfg.source = source_of(

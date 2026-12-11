@@ -156,10 +156,10 @@ class BenchRunCfg(BenchPlotSrvCfg):
         use_optuna (bool): Show optuna plots
         summarise_constant_inputs (bool): Print the inputs that are kept constant
                                          when describing the sweep parameters
-        print_bench_inputs (bool): Print the inputs to the benchmark function
-                                  every time it is called
-        print_bench_results (bool): Print the results of the benchmark function
-                                   every time it is called
+        print_bench_inputs (bool): Log the inputs to the benchmark function
+                                  on each call (at DEBUG level)
+        print_bench_results (bool): Log the results of the benchmark function
+                                   on each call (at DEBUG level)
         clear_history (bool): Clear historical results
         max_time_events (int): Maximum number of over_time events to retain. None means unlimited.
         max_slider_points (int): Maximum time points in the over_time slider, and in the
@@ -174,7 +174,6 @@ class BenchRunCfg(BenchPlotSrvCfg):
         serve_pandas_flat (bool): Serve a flattened pandas summary on the results webpage
         serve_xarray (bool): Serve an xarray summary on the results webpage
         auto_plot (bool): Automatically deduce the best type of plot for the results
-        raise_duplicate_exception (bool): Used to debug unique plot names
         cache_results (bool): Benchmark level cache for completed benchmark results
         clear_cache (bool): Clear the cache of saved input->output mappings
         cache_samples (bool): Enable per-sample caching
@@ -331,11 +330,13 @@ class BenchRunCfg(BenchPlotSrvCfg):
     # These parameters control console output and reporting
 
     print_bench_inputs: bool = param.Boolean(
-        True, doc="Print the inputs to the benchmark function every time it is called"
+        True,
+        doc="Log the inputs to the benchmark function every time it is called (at DEBUG level)",
     )
 
     print_bench_results: bool = param.Boolean(
-        True, doc="Print the results of the benchmark function every time it is called"
+        True,
+        doc="Log the results of the benchmark function every time it is called (at DEBUG level)",
     )
 
     summarise_constant_inputs: bool = param.Boolean(
@@ -386,8 +387,6 @@ class BenchRunCfg(BenchPlotSrvCfg):
     plot_height: int | None = param.Integer(
         default=None, doc="Sets the height of the plot, this will override the plot_size parameter"
     )
-
-    raise_duplicate_exception: bool = param.Boolean(False, doc=" Used to debug unique plot names.")
 
     pane_layout = param.Selector(
         default=PaneLayout.grid,
@@ -787,7 +786,6 @@ class BenchCfg(BenchRunCfg):
         over_time (bool): Controls whether the function is sampled over time
         name (str): The name of the benchmarkCfg
         title (str): The title of the benchmark
-        raise_duplicate_exception (bool): Used for debugging filename generation uniqueness
         bench_name (str): The name of the benchmark and save folder
         description (str): A longer description of the benchmark function
         post_description (str): Comments on the output of the graphs
@@ -899,9 +897,6 @@ class BenchCfg(BenchRunCfg):
     # Note: over_time is already inherited from BenchRunCfg
     name: str | None = param.String(None, doc="The name of the benchmarkCfg")
     title: str | None = param.String(None, doc="The title of the benchmark")
-    raise_duplicate_exception: bool = param.Boolean(
-        False, doc="Use this while debugging if filename generation is unique"
-    )
     bench_name: str | None = param.String(
         None, doc="The name of the benchmark and the name of the save folder"
     )
