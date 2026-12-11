@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   side, but its mean does not clear the margin. The summary lists the cell, and
   `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
   not a regression and never fails a run.
+- `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
+  source tree that is not installed, or that shadows another installed copy). bencher
+  reads it on first use, so
+  `import bencher` stays fast.
+- `Bench.plot_sweep(repeats=)` sets the repeats of one sweep. It overrides
+  `run_cfg.repeats`, also the count that `bn.run` or `BenchRunner` set for a level;
+  the caller's `run_cfg` keeps its own value.
 
 ### Changed
 - `bencher --help` lists every command, `guide`, `ab` and `compare` included.
@@ -37,8 +44,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the first on a young baseline, else the first record. So a regressed cell shows under a
   clean grid mean, and a regression that blocks shows over one that only notifies.
 
+### Removed
+- **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
+  `BenchCfg`. No code read it, so it never changed what a run did. A call that passes
+  it now raises `TypeError: BenchRunCfg.__init__() got an unexpected keyword argument
+  'raise_duplicate_exception'` (or the same for `BenchCfg`). Remove the argument.
+- The skipped test `test_unique_file_names`, which could not pass.
+
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+- `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
+  `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
+  rerun application ID, so a `/` or `..` in the name can no longer nest the path or
+  write outside `cachedir/rrd`.
 
 ## [2.3.0] - 2026-11-25
 
