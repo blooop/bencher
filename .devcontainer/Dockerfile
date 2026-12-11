@@ -1,6 +1,6 @@
 FROM mcr.microsoft.com/devcontainers/base:3-ubuntu26.04
 
-ARG PIXI_VERSION=v0.83.0
+ARG PIXI_VERSION=v0.86.0
 
 RUN curl -L -o /usr/local/bin/pixi -fsSL --compressed "https://github.com/prefix-dev/pixi/releases/download/${PIXI_VERSION}/pixi-$(uname -m)-unknown-linux-musl" \
     && chmod +x /usr/local/bin/pixi \
