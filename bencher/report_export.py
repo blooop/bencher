@@ -24,6 +24,7 @@ comparison) leaves it alone, so a reader must tolerate keys it does not know.
 
 from __future__ import annotations
 
+import enum
 import json
 import warnings
 from pathlib import Path
@@ -353,8 +354,8 @@ def compare_results(
 
         ``verdict`` is ``regressed`` when the metric's mean over the grid regressed
         or any cell of the grid did (regression detection checks each cell); else
-        ``changed, size not clear`` when a cell's interval clears 0 and reaches past
-        the margin while its mean does not pass it (not a regression: it never fails
+        ``changed, size not clear`` when a cell's interval clears 0 on the bad side and
+        reaches past the margin while its mean does not pass it (not a regression: it never fails
         a run); else ``improved`` when the mean or any cell improved; else
         ``unchanged``. When the two sides swept points lists that share no point,
         the verdict is ``not comparable`` with ``reason: "no shared point"``; when
@@ -536,6 +537,17 @@ def compare_results(
     }
 
 
+def _json_default(value: object) -> object:
+    """JSON for a cell input that ``json`` cannot write: an enum's value, a date as ISO text."""
+    if isinstance(value, enum.Enum):
+        return value.value  # json calls this again if the value needs it
+    for name in ("isoformat", "item"):  # a date or datetime; a numpy scalar
+        method = getattr(value, name, None)
+        if callable(method):
+            return method()
+    return str(value)
+
+
 def comparison_to_json(
     baseline: BenchResult,
     candidate: BenchResult,
@@ -548,5 +560,5 @@ def comparison_to_json(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = compare_results(baseline, candidate, run_cfg=run_cfg)
-    path.write_text(json.dumps(data, indent=indent), encoding="utf-8")
+    path.write_text(json.dumps(data, indent=indent, default=_json_default), encoding="utf-8")
     return path
