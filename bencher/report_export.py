@@ -216,8 +216,13 @@ def _precision_line(variable: str, precision: dict, units: str | None = None) ->
     # One form at any number of repeats: the half-width in the metric's units, then
     # the percent of the mean when every judged cell has a mean clear of 0.
     unit = f" {units}" if units else ""
-    typical = f"±{_sig(precision['median_ci_half_width'], 3)}{unit}"
-    worst_text = f"±{_sig(worst['ci_half_width'], 3)}{unit}"
+
+    def half_text(half: float | None) -> str:
+        # None is a half-width past the float range (a spread near the float max).
+        return f"±{'inf' if half is None else _sig(half, 3)}{unit}"
+
+    typical = half_text(precision["median_ci_half_width"])
+    worst_text = half_text(worst["ci_half_width"])
     if precision["median_ci_half_width_percent"] is not None:
         typical += f" or ±{_sig(precision['median_ci_half_width_percent'], 2)}%"
         worst_text += f" or ±{_sig(worst['ci_half_width_percent'], 2)}%"
