@@ -213,6 +213,24 @@ def test_the_scorecard_shows_a_regressed_cell_over_a_clean_pooled_record():
     assert "cell" not in _by_variable(clean["results"])["cost"]
 
 
+def test_the_scorecard_shows_a_blocking_regression_over_a_young_one():
+    # A young-baseline percentage check and a hard limit on one variable: both fire.
+    # The hard limit blocks, the young check only notifies; the scorecard must show
+    # the block, whichever record comes first.
+    from bencher.scorecard.model import cell_verdict
+
+    ds = _grid(n_times=3)
+    ds["cost"][-1] *= 1.3
+    run_cfg = _RunCfg(
+        "percentage",
+        regression_overrides={"cost": {"percentage": 10, "absolute": 13.0, "min_history": 5}},
+    )
+    report = detect_regressions(ds, _Cfg([_cost()]), run_cfg)
+    assert report.has_blocking_regressions
+    data = json.loads(json.dumps(report.to_dict()))
+    assert cell_verdict(_by_variable(data["results"])["cost"]) == "regressed"
+
+
 @pytest.mark.parametrize(
     ("p", "df", "expected"),
     [

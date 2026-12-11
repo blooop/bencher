@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sample on each side is not judged; the grid-mean record's `details` give the count.
 - Every cell label has one format: `name=value`, numbers to 6 significant digits
   (`speed=2`), strings with no quotes.
-- The scorecard keeps one record per variable: the first that regressed, so a regressed
-  cell shows under a clean grid mean.
+- The scorecard keeps one record per variable: the first regression that blocks, else
+  the first on a young baseline, else the first record. So a regressed cell shows under a
+  clean grid mean, and a regression that blocks shows over one that only notifies.
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
