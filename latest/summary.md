@@ -1,24 +1,24 @@
 | Metric | Value |
 |--------|-------|
-| Total tests | 4269 |
-| Total time | 462.30s |
-| Mean | 0.1083s |
-| Median | 0.0030s |
+| Total tests | 4275 |
+| Total time | 302.06s |
+| Mean | 0.0707s |
+| Median | 0.0020s |
 
 <details>
 <summary>Top 10 slowest tests</summary>
 
 | Test | Time (s) |
 |------|----------|
-| `test.test_bench_examples.TestBenchExamples::test_example_meta` | 17.930 |
-| `test.test_ab::test_ab_on_a_clean_tree_names_the_head_even_when_its_output_is_not_ignored` | 15.142 |
-| `test.test_evidence_flow::test_every_svg_keeps_the_motion_rule` | 10.364 |
-| `test.test_ab::test_ab_png_dir_writes_one_png_per_metric` | 9.356 |
-| `test.test_ab::test_ab_images_without_a_github_remote_keeps_text_and_exits_0` | 8.945 |
-| `test.test_ab::test_ab_explicit_base_and_image_url` | 8.766 |
-| `test.test_ab::test_ab_images_pushes_them_to_the_evidence_ref_and_links_them` | 8.754 |
-| `test.test_ab::test_ab_measures_each_side_with_its_own_code` | 8.670 |
-| `test.test_ab::test_ab_judges_a_claim_on_a_metric_the_change_adds` | 8.596 |
-| `test.test_ab::test_ab_reports_which_side_failed_and_keeps_its_output` | 8.551 |
+| `test.test_bench_examples.TestBenchExamples::test_example_meta` | 12.326 |
+| `test.test_ab::test_ab_on_a_clean_tree_names_the_head_even_when_its_output_is_not_ignored` | 8.764 |
+| `test.test_svg_seaborn::test_seaborn_style_is_the_same_bytes_in_two_processes` | 6.552 |
+| `test.test_ab::test_ab_images_without_a_github_remote_keeps_text_and_exits_0` | 6.251 |
+| `test.test_ab::test_no_show_env_keeps_bn_run_from_serving_the_report` | 5.777 |
+| `test.test_ab::test_ab_without_images_pushes_nothing` | 5.354 |
+| `test.test_evidence_flow::test_every_svg_keeps_the_motion_rule` | 5.348 |
+| `test.test_ab::test_ab_images_pushes_them_to_the_evidence_ref_and_links_them` | 5.283 |
+| `test.test_ab::test_ab_png_dir_writes_one_png_per_metric` | 5.263 |
+| `test.test_ab::test_ab_measures_each_side_with_its_own_code` | 5.254 |
 
 </details>
