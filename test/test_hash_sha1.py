@@ -1,7 +1,6 @@
 """hash_sha1 builds cache keys, so it must accept any string and keep old keys stable."""
 
 import hashlib
-import os
 
 import pytest
 
@@ -27,10 +26,14 @@ def test_non_ascii_values_give_distinct_hashes() -> None:
 
 
 def test_lone_surrogate_hashes() -> None:
-    # os.listdir/os.fsdecode turn undecodable filename bytes into lone surrogates.
-    name = os.fsdecode(b"run_\xff.csv")
-    assert hash_sha1(name) != hash_sha1("run_.csv")
-    assert hash_sha1(name) == hash_sha1(os.fsdecode(b"run_\xff.csv"))
+    # On POSIX, os.listdir/os.fsdecode turn the undecodable filename byte 0xff into
+    # the lone surrogate U+DCFF. Build it directly so the test runs on every platform.
+    name = "run_\udcff.csv"
+    expected = hashlib.sha1(name.encode("utf-8", "surrogatepass"), usedforsecurity=False)
+    assert hash_sha1(name) == expected.hexdigest()
+    # A lossy encoder would map the surrogate to U+FFFD and share this file's cache key.
+    assert hash_sha1(name) != hash_sha1("run_\ufffd.csv")
+    assert hash_sha1(name) != hash_sha1("run_?.csv")
 
 
 class NonAsciiSweep(bn.ParametrizedSweep):
