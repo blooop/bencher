@@ -214,6 +214,20 @@ def test_a_result_bool_is_accepted():
     assert _import(df, result_vars=[rv]).to_xarray()["time"].dtype == np.float64
 
 
+def test_a_result_bool_accepts_a_column_of_bools():
+    rv = bn.ResultBool()
+    rv.name = "passed"
+    df = pd.DataFrame({"inflation": [0.1, 0.2], "speed": [1, 1], "passed": [True, False]})
+    res = _import(df, result_vars=[rv])
+    assert res.to_xarray()["passed"].values.tolist() == [[1.0], [0.0]]
+
+
+def test_a_result_float_still_rejects_a_column_of_bools():
+    df = pd.DataFrame({"inflation": [0.1, 0.2], "speed": [1, 1], "time": [True, False]})
+    with pytest.raises(ValueError, match="time"):
+        _import(df)
+
+
 class Tyre(bn.ParametrizedSweep):
     inflation = bn.FloatSweep(default=0.3, bounds=(0.0, 1.0))
     surface = bn.StringSweep(["dry", "wet"])

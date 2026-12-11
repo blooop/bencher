@@ -70,8 +70,12 @@ class WorkerJob:
                 function_input.update(value.inputs)
             else:
                 function_input[name] = value
-        if self.constant_inputs is not None:
-            function_input = function_input | self.constant_inputs
+        for name, value in (self.constant_inputs or {}).items():
+            # A point as a constant (from get_optimal_inputs) also sets its real inputs.
+            if isinstance(value, _SweepPoint):
+                function_input.update(value.inputs)
+            else:
+                function_input[name] = value
         return function_input
 
     @cached_property

@@ -567,6 +567,10 @@ class _SweepPoint(str):
         return _make_hashable(dict(sorted(self._inputs.items())))
 
 
+# Dims and inputs that bencher adds to every sweep; a points sweep may not use the names.
+_BUILT_IN_DIMS = frozenset({"repeat", "over_time", "time_event"})
+
+
 class PointsSweep(SweepSelector):
     """Sweep over points that the caller chooses, instead of a grid.
 
@@ -608,6 +612,14 @@ class PointsSweep(SweepSelector):
                     raise TypeError(
                         f"Point key {k!r} is a {type(k).__name__}; each key must be a str"
                     )
+        if name in _BUILT_IN_DIMS:
+            raise ValueError(
+                f"'{name}' is a built-in dim name of bencher; give the points sweep another name"
+            )
+        if "samples" in params:
+            raise ValueError(
+                "PointsSweep takes no samples: it runs every point; pass fewer points instead"
+            )
         keys = [str(k) for k in points[0]]
         if name in keys:
             raise ValueError(f"A point key may not equal the sweep name '{name}'")

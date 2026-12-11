@@ -673,6 +673,20 @@ def test_a_clear_move_whose_size_is_unclear_has_its_own_word():
     assert 0 < cells[1]["ci_low"] < 1.0 < cells[1]["ci_high"]
 
 
+def test_a_clear_small_move_on_the_good_side_is_unchanged():
+    # -8% on a minimized metric: regression detection lists an unclear size only on
+    # the bad side, so the mirror of the +8% cell above is unchanged, not unclear.
+    cand = [[10.0, 10.1, 9.9], [9.2, 9.21, 9.19], [10.0, 10.1, 9.9]]
+    cells = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "minimize", 10.0)
+    assert cells[1]["verdict"] == "unchanged"
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+    assert _cell_changes(_cells_da(_STEADY), _cells_da(cand), "none", 10.0)[1]["verdict"] == (
+        "changed, size not clear"
+    )
+
+
 def test_compare_cells_say_their_interval_uses_repeat_noise_only():
     # Compare has one run on each side, so there is no estimate of the run-to-run noise.
     cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
@@ -721,3 +735,21 @@ def test_a_one_cell_grid_gives_no_cells():
     # One cell is the grid mean, which the change record already judges.
     base, cand = _cells_da([[10.0, 10.1, 9.9]], xs=(0,)), _cells_da([[12.0, 12.1, 11.9]], xs=(0,))
     assert _cell_changes(base, cand, "minimize", 10.0) == []
+
+
+def test_the_comparison_json_writes_a_date_or_enum_cell_input(tmp_path, monkeypatch):
+    """A cell input can be a date or an enum; the comparison JSON must still write."""
+    import datetime as dt
+    import enum
+    import json as _json
+
+    from bencher import report_export
+
+    class Color(enum.Enum):
+        RED = "red"
+
+    data = {"metrics": [{"cells": [{"inputs": {"day": dt.date(2026, 1, 2), "c": Color.RED}}]}]}
+    monkeypatch.setattr(report_export, "compare_results", lambda *a, **k: data)
+    path = report_export.comparison_to_json(None, None, tmp_path / "c.json")
+    cell = _json.loads(path.read_text())["metrics"][0]["cells"][0]
+    assert cell["inputs"] == {"day": "2026-01-02", "c": "red"}

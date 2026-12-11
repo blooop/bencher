@@ -368,8 +368,9 @@ def _cell_verdict(
     The same rule regression detection applies to a cell: the change of the cell mean
     must pass the margin (*margin* percent of the baseline mean; a baseline mean of 0
     gives a margin of 0, so the absolute change counts), and the whole interval must
-    lie on that side of 0. An interval that clears 0 while the mean does not pass the
-    margin, but the interval reaches past it, reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
+    lie on that side of 0. An interval that clears 0 on the bad side (either side with
+    no direction) while the mean does not pass the margin, but the interval reaches
+    past it, reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
     """
     rose = diff > 0
     if (rose and low <= 0.0) or (not rose and high >= 0.0):
@@ -377,7 +378,8 @@ def _cell_verdict(
     size = margin * abs(baseline_mean) / 100.0
     if not abs(diff) > size:
         far = high if rose else -low
-        return _CHANGED_SIZE_NOT_CLEAR if far > size else "unchanged"
+        bad = {"minimize": rose, "maximize": not rose}.get(direction, True)
+        return _CHANGED_SIZE_NOT_CLEAR if bad and far > size else "unchanged"
     if direction == "minimize":
         return REGRESSED if rose else IMPROVED
     if direction == "maximize":
@@ -397,7 +399,8 @@ def _cell_changes(
     as one run on each side has no estimate of the noise between runs; ``None`` with no
     CI) and ``verdict``: ``"regressed"``, ``"improved"`` (or
     ``"increased"``/``"decreased"`` with no direction), ``"changed, size not clear"``
-    (the interval clears 0 and reaches past the margin, the mean does not pass it),
+    (the interval clears 0 on the bad side and reaches past the margin, the mean
+    does not pass it),
     ``"unchanged"``, or ``"not judged"`` when there is no estimate of the noise (one
     sample on each side, or none on the baseline side), so there is no CI.
 

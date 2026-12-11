@@ -13,6 +13,7 @@ import math
 import numbers
 import warnings
 from dataclasses import dataclass, field
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -25,7 +26,7 @@ from bencher.change_stats import (
     _mean_interval,
 )
 from bencher.history import BIRTH_ATTR, _points_cells_of_every_run
-from bencher.optional_deps import full_install_required
+from bencher.optional_deps import FULL_INSTALL_COMMAND, full_install_required
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label
 
@@ -167,11 +168,22 @@ class RegressionResult:
         if self.young_baseline:
             out["young_baseline"] = True
         if self.cell is not None:
-            out["cell"] = dict(self.cell)
+            out["cell"] = {k: _json_coord(v) for k, v in self.cell.items()}
         if self.size_unclear:
             out["size_unclear"] = True
             out["verdict"] = _CHANGED_SIZE_NOT_CLEAR
         return out
+
+
+def _json_coord(value: Any) -> Any:
+    """A cell coordinate as strict JSON: a non-finite float is null, a date is ISO text."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return _finite_or_none(value)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
 
 
 @dataclass
@@ -1121,6 +1133,49 @@ def _residual_sigma(values: np.ndarray) -> float:
     return _MAD_TO_SIGMA * mad / np.sqrt(2.0)
 
 
+def drift_test_available() -> bool:
+    """True when scipy is installed, which the adaptive method's drift test needs.
+
+    Only a missing scipy makes this False. A scipy that is installed but fails to
+    import raises, so a broken install does not look like a light one.
+    """
+    try:
+        import scipy.stats  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").partition(".")[0] != "scipy":
+            raise
+        return False
+    return True
+
+
+def _uses_adaptive(run_cfg: BenchRunCfg) -> bool:
+    if run_cfg.regression_method == "adaptive":
+        return True
+    overrides, _ = _normalize_overrides(getattr(run_cfg, "regression_overrides", None))
+    return any("adaptive" in spec for spec in overrides.values())
+
+
+@cache
+def _warn_drift_test_unavailable() -> None:
+    # Once per process: an over_time loop would otherwise repeat it every run.
+    logger.warning(
+        "bencher: regression_method='adaptive' runs its drift test only with scipy, "
+        "which this light install does not have; the step test still runs. `%s` adds it.",
+        FULL_INSTALL_COMMAND,
+    )
+
+
+def warn_if_drift_test_unavailable(run_cfg: BenchRunCfg) -> None:
+    """Before the sweep, say that a light install skips the adaptive drift test."""
+    if (
+        run_cfg.over_time
+        and run_cfg.regression_detection
+        and not drift_test_available()
+        and _uses_adaptive(run_cfg)
+    ):
+        _warn_drift_test_unavailable()
+
+
 def detect_adaptive(
     variable: str,
     historical_time_means: np.ndarray,
@@ -1230,18 +1285,29 @@ def detect_adaptive(
     resid_sigma = _residual_sigma(filtered)
     drift_noise = max(resid_sigma, 1e-6 * abs(baseline), 1e-12)
 
-    with full_install_required():
+    if drift_test_available():
         from scipy.stats import kendalltau, theilslopes
 
-    slope = float(theilslopes(filtered, indices)[0])
-    # Slope is per index-step; total drift across n points spans (n-1) steps.
-    drift_total = slope * (len(filtered) - 1)
-    z_drift = drift_total / drift_noise
-    _, mk_p = kendalltau(indices, filtered)
-    mk_p = float(mk_p) if not np.isnan(mk_p) else 1.0
-    drift_mad = (
-        _is_regression(z_drift, direction) and abs(z_drift) > drift_threshold and mk_p < mk_alpha
-    )
+        slope = float(theilslopes(filtered, indices)[0])
+        # Slope is per index-step; total drift across n points spans (n-1) steps.
+        drift_total = slope * (len(filtered) - 1)
+        z_drift = drift_total / drift_noise
+        _, mk_p = kendalltau(indices, filtered)
+        mk_p = float(mk_p) if not np.isnan(mk_p) else 1.0
+        drift_mad = (
+            _is_regression(z_drift, direction)
+            and abs(z_drift) > drift_threshold
+            and mk_p < mk_alpha
+        )
+        drift_details = (
+            f"z_drift={z_drift:+.2f} (|z|>{drift_threshold:.2f}), mk_p={mk_p:.3g} (<{mk_alpha})"
+        )
+    else:
+        # A light install has no scipy: the step test above still judges the run,
+        # and the drift test is skipped rather than losing the sweep's result.
+        drift_total = 0.0
+        drift_mad = False
+        drift_details = f"drift=not checked (needs `{FULL_INSTALL_COMMAND}`)"
 
     change = _safe_change_percent(curr_mean, baseline)
 
@@ -1276,8 +1342,7 @@ def detect_adaptive(
     fired_str = "+".join(fired) if fired else "none"
     details = (
         f"fired={fired_str}, z_step={z_step:+.2f} (|z|>{regression_mad}), "
-        f"z_drift={z_drift:+.2f} (|z|>{drift_threshold:.2f}), "
-        f"mk_p={mk_p:.3g} (<{mk_alpha}), "
+        f"{drift_details}, "
         f"baseline={baseline:.4g}, noise={noise_floor:.4g}"
     )
     if regression_percentage is not None:
@@ -1698,12 +1763,13 @@ def _check_cells(
     even when each run moves by an offset. With fewer runs only the repeat noise is
     known and the cell's text says "repeat noise only": an offset can then alarm.
 
-    A cell whose interval clears 0 on the bad side while no check fires on its mean
-    (the move may or may not pass the margin) is listed with ``size_unclear``:
-    "changed, size not clear". It is not a regression and never fails a run.
+    A cell whose interval clears 0 on the bad side and reaches past the margin, while
+    no check fires on its mean, is listed with ``size_unclear``: "changed, size not
+    clear". It is not a regression and never fails a run. A cell whose whole interval
+    lies between 0 and the margin is a clear move under the margin: it is not listed.
     """
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
-    if not input_dims:  # one cell is the pooled result
+    if not input_dims or da.size == 0:  # one cell is the pooled result, or no cell
         return [], 0
     stacked = da.stack(_cell=input_dims)
     order = ["_cell", "over_time", *(d for d in stacked.dims if d not in ("_cell", "over_time"))]
@@ -1856,6 +1922,65 @@ def _history_points_since_birth(dataset: xr.Dataset, da: xr.DataArray) -> int:
     return max(n_time - start - 1, 0)
 
 
+def _check_pooled(
+    da: xr.DataArray,
+    current_clean: np.ndarray,
+    checks: dict[str, float],
+    *,
+    var_name: str,
+    direction: OptDir,
+    is_override: bool,
+    dual_band_percentage: float,
+    time_coord: np.ndarray,
+    young: bool,
+) -> list[RegressionResult]:
+    """Run each check on the grid mean of *da*; *current_clean* is its current samples."""
+    out: list[RegressionResult] = []
+    current_mean_scalar = np.array([float(da.isel(over_time=-1).mean(skipna=True).values)])
+
+    # History arrays are only needed by history-based checks; a spec of
+    # hard limits alone skips the (growing) history aggregation.
+    if any(m not in _HISTORY_FREE_METHODS for m in checks):
+        historical_clean = _clean_1d(da.isel(over_time=slice(None, -1)).values)
+        time_means_arr, hist_samples_flat, hist_x_flat = _compute_history_arrays(da)
+        history_available = time_means_arr is not None and len(historical_clean) > 0
+    else:
+        historical_clean = np.array([])
+        time_means_arr = hist_samples_flat = hist_x_flat = None
+        history_available = False
+
+    for check_method, threshold in checks.items():
+        with_history = check_method not in _HISTORY_FREE_METHODS
+        # History-free checks run from the first recording; the rest need a baseline.
+        if with_history and not history_available:
+            continue
+        result = _run_check(
+            check_method,
+            threshold,
+            var_name=var_name,
+            direction=direction,
+            current_mean_scalar=current_mean_scalar,
+            time_means_arr=time_means_arr,
+            historical_clean=historical_clean,
+            dual_band_percentage=dual_band_percentage,
+            allow_sparse_fallback=not is_override,
+        )
+        if result is None:
+            continue
+        # History-free checks (hard limits) gate regardless of baseline age.
+        result.young_baseline = with_history and young
+        _attach_plot_metadata(
+            result,
+            time_coord=time_coord,
+            current_samples=current_clean,
+            time_means=time_means_arr if with_history else None,
+            hist_samples_flat=hist_samples_flat if with_history else None,
+            hist_x_flat=hist_x_flat if with_history else None,
+        )
+        out.append(result)
+    return out
+
+
 def detect_regressions(
     dataset: xr.Dataset, bench_cfg: BenchCfg, run_cfg: BenchRunCfg
 ) -> RegressionReport:
@@ -1956,53 +2081,24 @@ def detect_regressions(
         min_history = min_history_overrides.get(var_name, default_min_history)
         history_points = _history_points_since_birth(dataset, da)
 
-        # Split: historical = all but last, current = last
+        # Split: historical = all but last, current = last. The grid mean can be
+        # empty while a point still has a value (no point is in every run after a
+        # new points list); the check of each cell below still runs.
         current_clean = _clean_1d(da.isel(over_time=-1).values)
-        if len(current_clean) == 0:
-            continue
-
-        current_mean_scalar = np.array([float(da.isel(over_time=-1).mean(skipna=True).values)])
-
-        # History arrays are only needed by history-based checks; a spec of
-        # hard limits alone skips the (growing) history aggregation.
-        if any(m not in _HISTORY_FREE_METHODS for m in checks):
-            historical_clean = _clean_1d(da.isel(over_time=slice(None, -1)).values)
-            time_means_arr, hist_samples_flat, hist_x_flat = _compute_history_arrays(da)
-            history_available = time_means_arr is not None and len(historical_clean) > 0
-        else:
-            historical_clean = np.array([])
-            time_means_arr = hist_samples_flat = hist_x_flat = None
-            history_available = False
-
-        for check_method, threshold in checks.items():
-            with_history = check_method not in _HISTORY_FREE_METHODS
-            # History-free checks run from the first recording; the rest need a baseline.
-            if with_history and not history_available:
-                continue
-            result = _run_check(
-                check_method,
-                threshold,
-                var_name=var_name,
-                direction=direction,
-                current_mean_scalar=current_mean_scalar,
-                time_means_arr=time_means_arr,
-                historical_clean=historical_clean,
-                dual_band_percentage=regression_percentage,
-                allow_sparse_fallback=not is_override,
+        if len(current_clean):
+            report.results.extend(
+                _check_pooled(
+                    da,
+                    current_clean,
+                    checks,
+                    var_name=var_name,
+                    direction=direction,
+                    is_override=is_override,
+                    dual_band_percentage=regression_percentage,
+                    time_coord=time_coord,
+                    young=history_points < min_history,
+                )
             )
-            if result is None:
-                continue
-            # History-free checks (hard limits) gate regardless of baseline age.
-            result.young_baseline = with_history and history_points < min_history
-            _attach_plot_metadata(
-                result,
-                time_coord=time_coord,
-                current_samples=current_clean,
-                time_means=time_means_arr if with_history else None,
-                hist_samples_flat=hist_samples_flat if with_history else None,
-                hist_x_flat=hist_x_flat if with_history else None,
-            )
-            report.results.append(result)
 
         # Each cell of the grid as well as the grid mean: a move in one cell barely
         # moves the mean. Only cells that regressed are listed, so a clean report

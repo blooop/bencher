@@ -732,3 +732,68 @@ def test_a_points_cell_is_written_as_its_label():
     (p,) = bn.PointsSweep([{"obj": "mug", "speed": 2.0}]).values()
     assert _cell_label({"point": p}) == "obj='mug', speed=2.0"
     assert _cell_label({"point": p, "mode": "x"}) == "obj='mug', speed=2.0, mode=x"
+
+
+def test_a_bench_const_var_that_a_point_sets_raises():
+    bench = _bench()
+    bench.const_vars = [(TwoInputs.param.a, 0.9)]
+    with pytest.raises(ValueError, match="const_vars"):
+        bench.plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+
+
+def test_samples_cannot_thin_the_points():
+    with pytest.raises(ValueError, match="samples"):
+        bn.PointsSweep(POINTS, samples=2)
+
+
+@pytest.mark.parametrize("name", ["repeat", "over_time", "time_event"])
+def test_a_points_sweep_may_not_take_a_built_in_dim_name(name):
+    with pytest.raises(ValueError, match="built-in"):
+        bn.PointsSweep(POINTS, name=name)
+
+
+def test_a_bool_point_and_an_int_point_have_two_sweep_hashes():
+    assert (
+        bn.PointsSweep([{"a": True}]).hash_persistent()
+        != bn.PointsSweep([{"a": 1}]).hash_persistent()
+    )
+    assert (
+        bn.PointsSweep([{"a": Level.low}]).hash_persistent()
+        != bn.PointsSweep([{"a": int(Level.low)}]).hash_persistent()
+    )
+
+
+def test_optimal_point_as_a_constant_gives_the_worker_its_real_inputs():
+    bench = _bench()
+    res = bench.plot_sweep("pts", input_vars=[bn.PointsSweep(POINTS)], result_vars=["cost"])
+    best = res.get_optimal_inputs(TwoInputs.param.cost, keep_existing_consts=False)
+    TwoInputs.calls.clear()
+    bench.plot_sweep(
+        "refine", input_vars=[TwoInputs.param.mode], const_vars=best, result_vars=["cost"]
+    )
+    assert sorted(set(TwoInputs.calls)) == [(0.1, 0.2, "x"), (0.1, 0.2, "y")]
+
+
+def test_plot_sweep_does_not_change_the_callers_points_sweep():
+    ps = bn.PointsSweep(POINTS)
+    _bench().plot_sweep("pts", input_vars=[ps], result_vars=["cost"])
+    assert ps._point_units == {}
+
+
+def test_two_points_sweeps_with_one_name_raise():
+    with pytest.raises(ValueError, match="declared 2 times"):
+        _bench().plot_sweep(
+            "pts",
+            input_vars=[bn.PointsSweep(POINTS), bn.PointsSweep([{"mode": "x"}])],
+            result_vars=["cost"],
+        )
+
+
+def test_compare_pairs_points_by_label_when_the_order_changes():
+    random.seed(4)
+    base = _shifted(POINTS, 0.0)
+    cand = _shifted(list(reversed(POINTS)), 0.0)
+    (metric,) = compare_results(base, cand)["metrics"]
+    assert metric["change"]["n"] == len(POINTS)
+    # Paired by position, the first and last points would differ by about 4.
+    assert metric["change"]["mean_diff"] == pytest.approx(0.0, abs=0.05)

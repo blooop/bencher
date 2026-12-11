@@ -423,6 +423,35 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@pytest.mark.parametrize(
+    ("optuna", "plotting"),
+    [
+        (False, True),
+        # optuna added to a light install: the optimise step still writes report panes.
+        (True, False),
+    ],
+)
+def test_optimise_without_optuna_stops_before_the_first_sample(monkeypatch, optuna, plotting):
+    import bencher as bn
+    from bencher import optional_deps
+
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", optuna)
+    monkeypatch.setattr(optional_deps, "PLOTTING_INSTALLED", plotting)
+    sampled = []
+
+    class _Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            sampled.append(self.x)
+            self.y = self.x
+
+    with pytest.raises(optional_deps.FullInstallRequiredError, match="optimise=0"):
+        bn.run(_Cfg, optimise=3, show=False, cache_samples=False)
+    assert sampled == []
+
+
 def test_run_says_it_returns_the_benches():
     # bn.run returns what each bench function returns: a Bench, not a BenchCfg.
     import bencher as bn
@@ -432,3 +461,30 @@ def test_run_says_it_returns_the_benches():
         assert "list[Bench]" in str(fn.__annotations__["return"]), fn
         assert "list[Bench]:" in (fn.__doc__ or ""), fn
         assert "BenchCfg]" not in (fn.__doc__ or ""), fn
+
+
+def test_optimise_without_optuna_closes_the_bench_of_a_sweep_instance(monkeypatch):
+    """The early error comes before the try/finally that closes the bench: close it too."""
+    import bencher as bn
+    from bencher import optional_deps
+
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", False)
+    closed = []
+    real_close = bn.Bench.close
+
+    def _close(self):
+        closed.append(self)
+        real_close(self)
+
+    monkeypatch.setattr(bn.Bench, "close", _close)
+
+    class _Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            self.y = self.x
+
+    with pytest.raises(optional_deps.FullInstallRequiredError):
+        bn.run(_Cfg(), optimise=3, show=False, cache_samples=False)
+    assert len(closed) == 1

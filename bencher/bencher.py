@@ -41,8 +41,12 @@ from bencher.optional_deps import (
     optuna,
     pn,
 )
-from bencher.optuna_conversions import sweep_var_to_optuna_dist, sweep_var_to_suggest
-from bencher.regression import RegressionError, detect_regressions
+from bencher.optuna_conversions import sweep_var_to_suggest
+from bencher.regression import (
+    RegressionError,
+    detect_regressions,
+    warn_if_drift_test_unavailable,
+)
 from bencher.result_collector import ResultCollector
 from bencher.results.bench_result import BenchResult
 from bencher.results.optimize_result import Aggregation, OptimizeResult
@@ -71,6 +75,14 @@ from bencher.utils import (
 from bencher.variables.inputs import IntSweep, PointsSweep, _point_keys
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 from bencher.variables.results import SCALAR_RESULT_TYPES, ResultFloat, ResultHmap
+from bencher.warm_start import (
+    OTHER_TAG,
+    WARM_STARTED,  # noqa: F401 - re-exported: tests and callers read it here
+    LeftOut,
+    SeedSpec,
+    samples_of_result,
+    seeds_from_samples,
+)
 from bencher.worker_job import WorkerJob
 
 # Import helper classes
@@ -100,11 +112,6 @@ for handler in logging.root.handlers:
 
 # The dimension plot_pareto_front sweeps: a design's position along the front.
 PARETO_RANK = "pareto_rank"
-
-# Marks a trial that was seeded from cache rather than evaluated by the study.
-# A warm seed is one recorded sample, so its value is not the reduction an
-# aggregating study ranks on -- see `_warm_start_from_cache`.
-WARM_STARTED = "bencher_warm_started"
 
 
 def _log_precision(bench_res: BenchResult) -> None:
@@ -136,11 +143,10 @@ def _warn_collected_without_plots() -> None:
 def _pareto_design(trial: optuna.trial.FrozenTrial, searched: list) -> dict:
     """The searched inputs of *trial*, which is the design it stands for.
 
-    Not ``trial.params``: a warm-started trial is built from every variable the
-    seeding sweep recorded (``bench_results_to_optuna_trials(include_meta=True)``),
-    so its params carry the dimensions the study aggregated over and ``repeat``
-    besides. Those are not the design -- the aggregated dims are swept beside the
-    rank, and handing them to the worker as well collides with that.
+    Only the searched inputs, never other params a trial may carry: the aggregated
+    dims are swept beside the rank, and handing them to the worker as well collides
+    with that. (Warm start seeds a trial with the searched inputs only; this keeps
+    the front safe from a trial that a caller added to the study by hand.)
 
     Raises:
         ValueError: if *trial* carries no value for one of the *searched* inputs,
@@ -542,6 +548,7 @@ class Bench(BenchPlotServer):
         aggregate: bool | int | list[str] | None = None,
         agg_fn: AggFn | str = AggFn.MEAN.value,
         auto_plot: bool | None = None,
+        repeats: int | None = None,
     ) -> BenchResult:
         """The all-in-one function for benchmarking and results plotting.
 
@@ -597,6 +604,12 @@ class Bench(BenchPlotServer):
                 defers to ``run_cfg``, setting ``run_cfg.auto_plot = False`` once disables
                 plotting for every ``plot_sweep`` call that uses that config — including calls
                 nested inside benchmark functions you don't control.
+            repeats (int, optional): Number of times to evaluate each parameter combination.
+                ``None`` (default) uses ``run_cfg.repeats``. When set, it overrides
+                ``run_cfg.repeats``, including the count that ``bn.run`` or ``BenchRunner`` set
+                for each level, so leave it ``None`` inside a benchmark function a runner calls.
+                Bencher applies it to a copy of ``run_cfg``; the caller's object keeps its own
+                value.
 
         Returns:
             BenchResult: An object containing all the benchmark data and results
@@ -649,6 +662,10 @@ class Bench(BenchPlotServer):
             else:
                 run_cfg = deepcopy(self.run_cfg)
                 logger.info("Copy run cfg from bench class")
+        if repeats is not None:
+            # Copy so that the caller's run_cfg (or self.run_cfg) keeps its own repeats.
+            run_cfg = deepcopy(run_cfg)
+            run_cfg.repeats = repeats
 
         # Normalize and validate both fault-tolerance knobs here, before any
         # sampling happens. Deferring either check to the end of the run means a
@@ -737,7 +754,9 @@ class Bench(BenchPlotServer):
         const_vars_in = _resolve_point_inputs(
             input_vars_in,
             const_vars_in,
-            explicit_const=const_vars is not None,
+            # Constants that the caller set on the bench are explicit too.
+            explicit_const=const_vars is not None
+            or (self.worker_class_instance is not None and self.const_vars is not None),
             input_cfg=(
                 self.worker_class_instance
                 if self.worker_class_instance is not None
@@ -1020,6 +1039,8 @@ class Bench(BenchPlotServer):
             )
 
         bench_cfg.param.update(run_cfg_values)
+        # Before the first sample, so a light install learns what it skips up front.
+        warn_if_drift_test_unavailable(run_cfg)
         # Not part of any cache key: the file that defines the benchmark, for the
         # by-src and by-path report index (bencher.source_link).
         bench_cfg.source = source_of(
@@ -1612,7 +1633,10 @@ class Bench(BenchPlotServer):
         **Warm start.** With *warm_start* (the default), evaluations already in the sample
         cache — including those from a preceding ``plot_sweep`` — are added to the study
         as completed trials before the new ones run, and counted in
-        ``OptimizeResult.n_warm_start_trials``.
+        ``OptimizeResult.n_warm_start_trials``. Only samples measured under the study's
+        constants and tag are used, and an aggregating study is seeded only with complete
+        groups, reduced with *agg_fn*; one log line counts the samples left out. See
+        :mod:`bencher.warm_start`.
 
         Args:
             title: Study name. Auto-generated when *None*.
@@ -1715,9 +1739,18 @@ class Bench(BenchPlotServer):
             # --- warm-start from cache / prior results ----------------------
             n_warm = 0
             if warm_start:
-                n_warm = self._warm_start_from_cache(
-                    study, bench_cfg, input_vars_in, constant_inputs, target_names
+                spec = SeedSpec(
+                    searched=optuna_vars,
+                    agg_vars=agg_vars,
+                    repeats=repeats,
+                    agg_callable=agg_callable,
+                    constants=constant_inputs,
+                    tag=bench_cfg.tag,
+                    target_names=target_names,
                 )
+                point_vars = {c[0].name: c[0] for c in const_vars_in}
+                point_vars.update({iv.name: iv for iv in input_vars_in})
+                n_warm = self._warm_start_from_cache(study, spec, point_vars)
 
             # --- run optimisation -------------------------------------------
             sample_vars = [r for r in result_vars_only if isinstance(r, ResultFloat)]
@@ -1745,7 +1778,13 @@ class Bench(BenchPlotServer):
                 self.sample_cache.close_db()
 
         samples_res = self._optimize_samples_result(
-            samples, [v.name for v in optuna_vars + agg_vars], sample_vars, title, plot
+            samples,
+            [v.name for v in optuna_vars + agg_vars],
+            sample_vars,
+            title,
+            plot,
+            const_vars=const_vars_in,
+            tag=bench_cfg.tag,
         )
 
         result = OptimizeResult(
@@ -1806,9 +1845,8 @@ class Bench(BenchPlotServer):
         timeline reads those out at the cursor, so scrubbing the front says which design
         is on screen.
 
-        A warm-started trial's value is one recorded sample, not that reduction, and it
-        reached the front by competing on it; a front carrying one is stamped with the
-        study's own numbers as ever, and warns which ranks they are.
+        A warm-started trial carries the same reduction: warm start seeds an aggregating
+        study only with complete groups, reduced the study's own way.
 
         The front is never thinned: a rank is a design, so ``subsampling_divisions`` and
         ``samples_per_var`` are ignored here, and the aggregated dimensions run at the
@@ -1944,24 +1982,6 @@ class Bench(BenchPlotServer):
             for target in result.target_names
         }
         if result.aggregation:
-            # A warm seed is one recorded sample -- `_warm_start_from_cache` adds one
-            # trial per raw evaluation -- so its value is not the reduction the name
-            # about to be stamped on it claims. It reached the front by competing on
-            # that raw number against trials the study aggregated, which is a defect
-            # in warm start under aggregation and not one this can repair: the value
-            # the study ranked simply is not the aggregate.
-            warm = [trial.number for trial in trials if trial.user_attrs.get(WARM_STARTED)]
-            if warm:
-                logger.warning(
-                    "%s on this front were seeded from cache as single samples, so "
-                    "%s carry one evaluation rather than the %s over %s that the "
-                    "rest of the front carries; trial(s) %s",
-                    f"{len(warm)} of {len(trials)} trials",
-                    " and ".join(scored[t] for t in result.target_names),
-                    result.aggregation.fn.value,
-                    ", ".join(result.aggregation.dims) or "the repeats",
-                    warm,
-                )
             for index, target in enumerate(result.target_names):
                 coords[scored[target]] = (
                     PARETO_RANK,
@@ -2117,11 +2137,15 @@ class Bench(BenchPlotServer):
         return sample_cache_key(inputs, tag)
 
     def _warm_from_results(
-        self, study: optuna.Study, target_names: list[str], input_vars: Sequence = ()
+        self,
+        study: optuna.Study,
+        spec: SeedSpec,
+        point_vars: Mapping[str, param.Parameter],
+        left_out: LeftOut,
     ) -> int:
         """Seed *study* from in-memory BenchResult objects. Returns count added.
 
-        *target_names* are the study's objectives, which need not be the sweep's: a
+        The study's objectives (``spec.target_names``) need not be the sweep's: a
         result variable gains a direction for the sake of one study and is then an
         optuna target of every sweep that records it. Building trials from the
         sweep's own targets therefore made a one-objective study reject every seed
@@ -2130,28 +2154,32 @@ class Bench(BenchPlotServer):
 
         ``self.results`` holds whatever sweeps this bench has run, so a result that
         records none of the study's objectives is not a mismatch to report -- it is
-        simply not a seed, and it is skipped quietly. So a study whose targets *no*
-        result records still reads as one with nothing cached. A result that does
-        record them and still gives no trial is a seed that was lost: that is logged
-        as a warning with the reason, not hidden.
+        simply not a seed, and it is skipped quietly. A result that does record them
+        and still gives no trial is a seed that was lost: that is logged as a warning
+        with the reason, not hidden.
 
-        *input_vars* are the study's sweep variables: they turn the points of a
-        points result (e.g. the samples of an earlier study) into trial params.
+        A sample seeds the study only when the study would have measured the same
+        number itself: see :mod:`bencher.warm_start`. The samples left out for that
+        are counted in *left_out*, which the caller logs once.
+
+        *point_vars* are the study's input and constant variables by name: they turn
+        the points of a points result (e.g. the samples of an earlier study) into
+        recorded inputs.
         """
         added = 0
-        point_vars = {iv.name: iv for iv in input_vars}
         for res in self.results:
             if len(res.ds.sizes) == 0:
                 continue
-            if not set(target_names) <= set(res.bench_cfg.optuna_targets()):
+            if not set(spec.target_names) <= set(res.bench_cfg.optuna_targets()):
                 logger.debug("Result '%s' records no study target", res.bench_cfg.title)
                 continue
             try:
-                trials = res._optuna_trials(  # noqa: SLF001 - the package seeds its own study
-                    True, target_names, point_vars=point_vars
-                )
-                for trial in trials:
-                    trial.user_attrs[WARM_STARTED] = True
+                samples = samples_of_result(res, spec, point_vars)
+                left_out.recorded += len(samples)
+                if (res.bench_cfg.tag or "") != (spec.tag or ""):
+                    left_out.add(OTHER_TAG, len(samples))
+                    continue
+                trials = seeds_from_samples(samples, spec, left_out)
                 study.add_trials(trials)
                 added += len(trials)
             except Exception as e:
@@ -2159,89 +2187,73 @@ class Bench(BenchPlotServer):
                 logger.debug("Failed to warm-start from result", exc_info=True)
         return added
 
-    def _warm_from_sample_cache(
-        self,
-        study: optuna.Study,
-        bench_cfg: BenchCfg,
-        input_vars: list,
-        constant_inputs: dict,
-        target_names: list[str],
-    ) -> int:
-        """Seed *study* from the on-disk sample cache. Returns count added."""
+    def _warm_from_sample_cache(self, study: optuna.Study, spec: SeedSpec) -> int:
+        """Seed *study* from the on-disk sample cache. Returns count added.
+
+        The keys looked up are the ones the study's own objective writes: each
+        searched design, at every aggregated combination and every repeat, under the
+        study's constants and tag. A design seeds the study only when every one of
+        those keys holds a sample, and then as one trial whose values are the study's
+        own reduction of them.
+        """
         cache = self.sample_cache.cache
         if cache is None or len(cache) == 0:
             return 0
-
-        distributions = {iv.name: sweep_var_to_optuna_dist(iv) for iv in input_vars}
-
-        iv_grid_values = []
-        iv_names = []
-        for iv in input_vars:
-            try:
-                vals = list(iv.values())
-            except Exception:
-                # Not every sweep var can enumerate its values (e.g. dynamically
-                # populated selectors); skip it rather than aborting the whole grid.
-                logger.debug("Skipping input var %s: values() failed", iv.name, exc_info=True)
-                continue
-            iv_grid_values.append(vals)
-            iv_names.append(iv.name)
-
-        if not iv_grid_values:
+        try:
+            grids = [list(iv.values()) for iv in spec.searched]
+        except Exception:
+            # Not every sweep var can enumerate its values (e.g. dynamically
+            # populated selectors); with no grid there is no key to look up.
+            logger.debug("Warm start: a searched input cannot list its values", exc_info=True)
+            return 0
+        slots = spec.slots()
+        if not grids or slots is None:
             return 0
 
+        names = [iv.name for iv in spec.searched]
         added = 0
-        resolved_tag = bench_cfg.tag
-
-        for combo in product(*iv_grid_values):
-            input_dict = dict(zip(iv_names, combo, strict=True))
-            input_dict.update(constant_inputs)
-            input_dict["repeat"] = 1
-
-            key = self._build_cache_key(input_dict, resolved_tag)
-
-            if key in cache:
-                result_dict = cache[key]
-                if not isinstance(result_dict, dict):
-                    continue
-                values = []
-                skip = False
-                for tn in target_names:
-                    if tn not in result_dict:
-                        skip = True
-                        break
-                    values.append(result_dict[tn])
-                if skip:
-                    continue
-
-                params = dict(zip(iv_names, combo, strict=True))
+        for combo in product(*grids):
+            design = dict(zip(names, combo, strict=True))
+            group = []
+            for agg_combo, rep in slots:
+                key_inputs = _agg_job_args(design, list(spec.agg_vars), agg_combo)
+                key_inputs.update(spec.constants)
+                key_inputs["repeat"] = rep
+                result_dict = cache.get(self._build_cache_key(key_inputs, spec.tag))
+                if not isinstance(result_dict, dict) or not all(
+                    tn in result_dict for tn in spec.target_names
+                ):
+                    break
+                group.append([result_dict[tn] for tn in spec.target_names])
+            else:
+                if spec.agg_callable is None:
+                    values = group[0]
+                else:
+                    values = [
+                        spec.agg_callable([g[t] for g in group])
+                        for t in range(len(spec.target_names))
+                    ]
                 try:
-                    trial = optuna.trial.create_trial(
-                        params=params,
-                        distributions=distributions,
-                        values=values,
-                        user_attrs={WARM_STARTED: True},
-                    )
-                    study.add_trial(trial)
+                    study.add_trial(spec.make_trial(design, values))
                     added += 1
                 except Exception:
                     logger.debug("Failed to warm-start trial from cache", exc_info=True)
-
         return added
 
     def _warm_start_from_cache(
         self,
         study: optuna.Study,
-        bench_cfg: BenchCfg,
-        input_vars: list,
-        constant_inputs: dict,
-        target_names: list[str],
+        spec: SeedSpec,
+        point_vars: Mapping[str, param.Parameter],
     ) -> int:
-        """Seed *study* with cached evaluations. Returns count of added trials."""
-        added = self._warm_from_results(study, target_names, input_vars)
-        added += self._warm_from_sample_cache(
-            study, bench_cfg, input_vars, constant_inputs, target_names
-        )
+        """Seed *study* with earlier evaluations. Returns count of added trials.
+
+        Logs one line that says how many recorded samples were left out, and why.
+        """
+        left_out = LeftOut()
+        added = self._warm_from_results(study, spec, point_vars, left_out)
+        added += self._warm_from_sample_cache(study, spec)
+        left_out.log()
         return added
 
     def _optimize_samples_result(
@@ -2251,12 +2263,16 @@ class Bench(BenchPlotServer):
         result_vars: list[ResultFloat],
         title: str,
         plot: bool,
+        const_vars: list | None = None,
+        tag: str = "",
     ) -> BenchResult | None:
         """Make the points result that ``OptimizeResult.result`` holds.
 
         Rows with equal inputs become repeats of one point, so a design the study
         tried twice gets more repeats. The result joins ``self.results`` (so a later
-        study can warm-start from it) and the report, as a sweep result does.
+        study can warm-start from it) and the report, as a sweep result does. It
+        records the study's *const_vars* and *tag*, so a later study takes its samples
+        as seeds only when it runs under the same ones.
         """
         if not samples or not result_vars:
             return None
@@ -2277,6 +2293,8 @@ class Bench(BenchPlotServer):
             # failed (e.g. an input a point cannot hold). Say so, do not lose the study.
             logger.warning("optimize: could not keep the samples as a result: %s", e)
             return None
+        res.bench_cfg.const_vars = list(const_vars or [])
+        res.bench_cfg.tag = tag
         res.bench_cfg.plot_callbacks = self.plot_callbacks or [BenchResult.to_auto_plots]
         if plot and PLOTTING_INSTALLED:
             self._append_to_report(res)

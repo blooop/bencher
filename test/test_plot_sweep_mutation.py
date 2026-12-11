@@ -263,3 +263,20 @@ class TestBoundsAPI(unittest.TestCase):
             assert issubclass(w[0].category, DeprecationWarning)
             assert "bn.sweep()" in str(w[0].message)
         assert result["name"] == "theta"
+
+
+def test_plot_sweep_accepts_repeats():
+    """plot_sweep(repeats=N) sets the repeat count, as bn.run(repeats=N) does."""
+    bench = Bench("test_plot_sweep_repeats", ExampleBenchCfg())
+    run_cfg = BenchRunCfg(repeats=1, over_time=False, auto_plot=False)
+
+    res = bench.plot_sweep(
+        title="plot_sweep_repeats",
+        input_vars=[bn.sweep(ExampleBenchCfg.param.theta, bounds=(0.0, 1.0), samples=3)],
+        result_vars=[ExampleBenchCfg.param.out_sin],
+        run_cfg=run_cfg,
+        repeats=5,
+    )
+
+    assert res.ds.sizes["repeat"] == 5
+    assert run_cfg.repeats == 1, "plot_sweep must not change the caller's run_cfg"
