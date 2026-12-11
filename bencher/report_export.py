@@ -33,11 +33,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from bencher.change_stats import (
+    _CELL_ALPHA,
     _NOT_JUDGED,
     IMPROVED,
+    MIN_SAMPLES,
     NOT_COMPARABLE,
     REGRESSED,
     _cell_changes,
+    _welch_interval,
     change_between,
     not_comparable,
 )
@@ -55,7 +58,7 @@ from bencher.regression import (
 from bencher.variables.results import SCALAR_RESULT_TYPES, OptDir
 
 # Re-exported: these lived here before bencher.verdict split them out.
-from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _finite_value, _verdict
+from bencher.verdict import _CHANGED_SIZE_NOT_CLEAR, _cell_label, _finite_value, _verdict
 
 if TYPE_CHECKING:
     import param
@@ -101,12 +104,147 @@ def _metric_entry(bench_res: BenchResult, rv: param.Parameter) -> dict:
     except (ValueError, IndexError, KeyError, TypeError):
         entry["optimal_value"] = None
         entry["optimal_inputs"] = {}
+    # This run's samples only, not an accumulated over_time history.
+    da = _snapshot_ds(bench_res)[rv.name]
+    precision = _metric_precision(da)
+    if precision is not None:
+        entry["precision"] = precision
     claim = getattr(rv, "claim", None)
     if claim is not None:
-        # Judged on this run's samples only, not on an accumulated over_time history.
-        da = _snapshot_ds(bench_res)[rv.name]
         entry["claim"] = {"claim": str(claim), **outcome_to_dict(evaluate_claim(claim, da))}
     return entry
+
+
+def _metric_precision(da: xr.DataArray) -> dict | None:
+    """What one run's design can tell from repeat noise in each cell of the input grid.
+
+    A cell is one point of the grid; its samples lie along ``repeat``. For each cell
+    with :data:`~bencher.change_stats.MIN_SAMPLES` or more finite samples the
+    half-width is that of the two-sided Welch t interval of the change in the cell
+    mean against a rerun with the same ``n`` and spread
+    (:func:`~bencher.change_stats._welch_interval`, the interval that regression
+    detection and compare use): ``t(1 - alpha / (2 k), n - 1) * s * sqrt(2 / n)``. It
+    counts only the noise between repeats in this run: an offset between runs
+    (warm-up, machine load) is not in it. The level is Bonferroni over the ``k`` cells
+    that hold a sample. A cell with fewer samples has no estimate of its noise: it is
+    not judged and has no half-width. ``missing_samples`` counts the samples of the
+    measured cells that hold no finite value (a failed sample or a NaN result); a
+    cell with no sample at all was not run and adds none. Returns ``None`` when *da*
+    has no ``repeat`` dimension.
+    """
+    if "repeat" not in da.dims:
+        return None
+    cell_dims = [d for d in da.dims if d != "repeat"]
+    values = np.asarray(da.transpose(*cell_dims, "repeat").values, dtype=float)
+    values = values.reshape(-1, values.shape[-1])
+    finite = np.isfinite(values)
+    counts = finite.sum(axis=1)
+    cells = int((counts > 0).sum())
+    alpha = _CELL_ALPHA / max(cells, 1)
+    judged = []
+    for index, (row, ok) in enumerate(zip(values, finite, strict=True)):
+        n = int(ok.sum())
+        if n < MIN_SAMPLES:
+            continue
+        # Scaled so that the squares in std() do not overflow for samples near 1e200.
+        scale = float(np.abs(row[ok]).max()) or 1.0
+        samples = row[ok] / scale
+        # The interval of the change against a rerun with the same n and spread.
+        interval = _welch_interval(samples, samples, alpha)
+        if interval is None:  # pragma: no cover - n >= MIN_SAMPLES gives an interval
+            continue
+        half = (interval[2] - interval[0]) * scale
+        mean = float(samples.mean()) * scale
+        # A mean inside its own half-width is zero within the noise: a percent of it
+        # says nothing (1e-12 +- 1 would print 1e14 %).
+        percent = 100.0 * half / abs(mean) if abs(mean) > half else None
+        judged.append((half, percent, n, index))
+    occupied = counts[counts > 0]
+    precision: dict = {
+        "n_per_cell": int(occupied.min()) if cells else 0,
+        "n_per_cell_max": int(occupied.max()) if cells else 0,
+        "missing_samples": int((~finite[counts > 0]).sum()),
+        "cells": cells,
+        "cells_not_judged": cells - len(judged),
+        "median_ci_half_width": None,
+        "median_ci_half_width_percent": None,
+        "worst_cell": None,
+    }
+    if not judged:
+        return precision
+    halves = [h for h, _, _, _ in judged]
+    percents = [p for _, p, _, _ in judged if p is not None]
+    precision["median_ci_half_width"] = _finite_or_none(float(np.median(halves)))
+    # Percent only when every judged cell has a mean clear of 0, so the cells compare alike.
+    by_percent = len(percents) == len(judged)
+    if by_percent:
+        precision["median_ci_half_width_percent"] = _finite_or_none(float(np.median(percents)))
+    half, percent, n, index = max(judged, key=lambda j: (j[1] or 0.0) if by_percent else j[0])
+    position = np.unravel_index(index, [da.sizes[d] for d in cell_dims]) if cell_dims else ()
+    precision["worst_cell"] = {
+        "inputs": {
+            d: _coord_scalar(da[d].values[i])
+            for d, i in zip(cell_dims, position, strict=True)
+            if d in da.coords
+        },
+        "n": n,
+        "ci_half_width": _finite_or_none(half),
+        "ci_half_width_percent": None if percent is None else _finite_or_none(percent),
+    }
+    return precision
+
+
+def _sig(value: float, digits: int) -> str:
+    """*value* to *digits* significant digits, without an exponent (250, not 2.5e+02)."""
+    return np.format_float_positional(
+        value, precision=digits, unique=False, fractional=False, trim="-"
+    )
+
+
+def _precision_line(variable: str, precision: dict, units: str | None = None) -> str:
+    """One line that says what the design can tell from noise in one cell."""
+    n_low, n_high = precision["n_per_cell"], precision["n_per_cell_max"]
+    n_text = f"{n_low}" if n_low == n_high else f"{n_low} to {n_high}"
+    plural = "" if n_high == 1 else "s"
+    cells = f"{precision['cells']} cell" + ("" if precision["cells"] == 1 else "s")
+    lead = f"{variable}: {n_text} sample{plural} per cell, {cells}"
+    worst = precision["worst_cell"]
+    if worst is None:
+        return (
+            f"{lead}; with fewer than 2 samples a cell has no estimate of its noise, "
+            "so a change in one cell cannot be judged"
+        )
+    # One form at any number of repeats: the half-width in the metric's units, then
+    # the percent of the mean when every judged cell has a mean clear of 0.
+    unit = f" {units}" if units else ""
+
+    def half_text(half: float | None) -> str:
+        # None is a half-width past the float range (a spread near the float max).
+        return f"±{'inf' if half is None else _sig(half, 3)}{unit}"
+
+    typical = half_text(precision["median_ci_half_width"])
+    worst_text = half_text(worst["ci_half_width"])
+    if precision["median_ci_half_width_percent"] is not None:
+        typical += f" or ±{_sig(precision['median_ci_half_width_percent'], 2)}%"
+        worst_text += f" or ±{_sig(worst['ci_half_width_percent'], 2)}%"
+    where = _cell_label(worst["inputs"])
+    # The half-width is the bound of the interval: a true change of that size clears
+    # it about half the time, and a change of twice that size almost every time.
+    line = (
+        f"{lead}; in the median cell a change under about {typical} cannot be told from "
+        "repeat noise; plan for about twice that to find a change "
+        f"(worst cell {worst_text}"
+        + (f" at {where}" if where else "")
+        + f"; 95% Welch t interval, Bonferroni over {cells}; "
+        "repeat noise only, an offset between runs adds to this)"
+    )
+    if skipped := precision["cells_not_judged"]:
+        line += (
+            "; 1 cell with fewer than 2 samples is not judged"
+            if skipped == 1
+            else f"; {skipped} cells with fewer than 2 samples are not judged"
+        )
+    return line
 
 
 def _coord_scalar(values: np.ndarray) -> Any:

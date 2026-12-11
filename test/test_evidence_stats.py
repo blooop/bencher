@@ -719,6 +719,13 @@ def test_one_sample_on_each_side_is_not_judged():
     assert all(c["ci_low"] is None for c in cells)
 
 
+def test_one_sample_on_one_side_is_judged_with_the_other_sides_noise():
+    """The agent guide's rule: only one sample on *each* side leaves a cell not judged."""
+    cells = _cell_changes(_cells_da([[10.0]] * 3), _cells_da(_STEADY), "minimize", 10.0)
+    assert {c["verdict"] for c in cells} == {"unchanged"}
+    assert all(c["ci_low"] is not None for c in cells)
+
+
 def test_no_swept_input_gives_no_cells():
     base = xr.DataArray([10.0, 10.1], dims=("repeat",))
     assert _cell_changes(base, base + 2, "minimize", 10.0) == []

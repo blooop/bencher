@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   points result that you can save, compare and report.
 - Warm start (`optimize(warm_start=True)`, the default) also seeds the study from
   points results, such as an earlier `opt.result`.
+- **A precision line after each sweep.** bencher logs one INFO line per result variable:
+  the samples per cell, and the change in the median cell that the repeat noise hides
+  ("plan for about twice that to find a change"). `result_to_dict` and `result_to_json`
+  give the same numbers under `precision`, with `missing_samples` (samples that are
+  NaN in cells that ran).
 - `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
   source tree that is not installed, or that shadows another installed copy). bencher
   reads it on first use, so
