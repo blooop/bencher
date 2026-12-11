@@ -522,6 +522,16 @@ def test_precision_of_huge_values_does_not_crash_the_line():
     assert "cannot be told from repeat noise" in _precision_line("y", precision)
 
 
+def test_precision_line_of_a_half_width_past_the_float_range_does_not_crash():
+    """A spread near the float max gives a half-width of inf, which the dict holds as None."""
+    precision = _metric_precision(_cells([[1e307, -1e307]] * 2))
+    assert precision["median_ci_half_width"] is None
+    assert precision["worst_cell"]["ci_half_width"] is None
+    line = _precision_line("y", precision, "s")
+    assert "cannot be told from repeat noise" in line
+    assert "±inf s" in line
+
+
 def test_precision_line_keeps_one_unit_form():
     """Few and many repeats give the same form: the half-width in the units, then the percent.
 
