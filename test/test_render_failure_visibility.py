@@ -335,5 +335,45 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
 
 
+_LATER_AUTO_CALLS: list[int] = []
+
+
+def _later_auto_plot(_res, **_kwargs):
+    _LATER_AUTO_CALLS.append(1)
+    return pn.pane.Markdown("LATER_AUTO_PLOT")
+
+
+class TestToAutoWarningAsError(unittest.TestCase):
+    """``to_auto`` keeps the ``plot()`` contract when render warnings are errors."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_warning_as_error_still_runs_every_callback(self):
+        _LATER_AUTO_CALLS.clear()
+        with (
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic plot failure"),
+        ):
+            self.res.to_auto(plot_list=[_failing_plot, _later_auto_plot])
+        assert _LATER_AUTO_CALLS == [1], "a callback after the failed one must still run"
+
+    def test_failing_plugin_does_not_stop_the_callbacks(self):
+        _LATER_AUTO_CALLS.clear()
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic plugin failure"),
+        ):
+            self.res.to_auto(plot_list=[_later_auto_plot])
+        assert _LATER_AUTO_CALLS == [1], "a callback after a failed plugin must still run"
+
+
 if __name__ == "__main__":
     unittest.main()

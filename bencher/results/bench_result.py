@@ -102,6 +102,32 @@ def _callback_name(cb: Callable) -> str:
     return name if isinstance(name, str) else repr(func)
 
 
+class _HeldRenderFailures:
+    """Report render failures, but hold their warnings until every plot has run.
+
+    A filter that turns the warning into an error (``-W error``) would otherwise
+    raise inside report_render_failure, before it builds the failure pane, and stop
+    the plots after the failed one. Call :meth:`release` after the loop to emit the
+    held warnings, so such a filter still raises, once every plot has had its turn.
+    """
+
+    def __init__(self) -> None:
+        self._held: list[warnings.WarningMessage] = []
+
+    def report(self, what: str, exc: BaseException) -> pn.pane.Markdown:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            pane = report_render_failure(what, exc)
+        self._held.extend(caught)
+        return pane
+
+    def release(self) -> None:
+        """Emit the held warnings, attributed to the caller of the rendering method."""
+        held, self._held = self._held, []
+        for w in held:
+            warnings.warn(w.message, stacklevel=3)
+
+
 class BenchResult(
     # RerunResult resolves to either the real class or a fallback stub via the
     # try/except import above; ty sees that union and can't compute an MRO, but at
@@ -329,23 +355,13 @@ class BenchResult(
         """
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
-            # Hold each RenderFailedWarning until every callback has run. A filter
-            # that turns the warning into an error (``-W error``) would otherwise
-            # raise inside report_render_failure, before it builds the failure pane,
-            # and stop the callbacks after the failed one.
-            held: list[warnings.WarningMessage] = []
+            failures = _HeldRenderFailures()
             for cb in self.bench_cfg.plot_callbacks:
                 try:
                     col.append(cb(self))
                 except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        col.append(
-                            report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc)
-                        )
-                    held.extend(caught)
-            for w in held:
-                warnings.warn(w.message, stacklevel=2)
+                    col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
+            failures.release()
             return col
         return None
 
@@ -422,22 +438,22 @@ class BenchResult(
         if default_container is None:
             default_container = pn.Column
         row = EmptyContainer(default_container())
+        failures = _HeldRenderFailures()
         for plugin in get_registry().select(
             data, include=include_names, exclude=exclude_names or None, backend=backend
         ):
             try:
                 row.append(plugin.render(data))
             except Exception as exc:  # noqa: BLE001 - a failed plugin shows as a pane
-                row.append(report_render_failure(f"Plot plugin '{plugin.name}'", exc))
+                row.append(failures.report(f"Plot plugin '{plugin.name}'", exc))
         for plot_callback in extra_callbacks:
             try:
                 row.append(plot_callback(self, override=override, **kwargs))
             except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                row.append(
-                    report_render_failure(f"Plot callback '{_callback_name(plot_callback)}'", exc)
-                )
+                row.append(failures.report(f"Plot callback '{_callback_name(plot_callback)}'", exc))
 
         self.plt_cnt_cfg.print_debug = True
+        failures.release()
         if len(row.pane) == 0:
             row.append(pn.pane.Markdown(NO_PLOTTERS_MESSAGE))
         return row.pane
