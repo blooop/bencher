@@ -80,6 +80,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+- **Warm start no longer seeds a study with samples measured under other constants or
+  another tag.** A study at `offset=50` took the samples of a study at `offset=0` and
+  reported a best value of 0.2, where every design it can measure reads 50.2 or more. A
+  sample now seeds a study only when its constant inputs and its tag equal the study's.
+  An input that one side holds constant and the other sweeps counts when the sample's
+  value equals the constant. A constant that only one side records is unknown, so the
+  sample is left out. One log line says how many samples were left out, and why. The
+  samples result of an `optimize` records the study's constants and tag for this check.
+- **Warm start into an aggregating study (`aggregate=` or `repeats > 1`) no longer seeds
+  one trial per raw sample.** Each per-seed sample was a trial with `seed` and `repeat`
+  as params, so `best_value` read one seed (-10) where the best mean over the seeds is
+  0, and `best_params` held `seed` and `repeat`. A design now seeds the study only as a
+  complete group (every aggregated value at every repeat, once each), as one trial with
+  the study's own `agg_fn` over the group. The sample-cache warm start had the same
+  defect, on `main` too, and gets the same rule. A seed's params are the searched inputs
+  only, so `best_params` never holds `repeat`, a time value or an aggregated input. The
+  `plot_pareto_front` warning about warm seeds stamped as aggregates is gone: the stamp
+  is now true.
 
 ## [2.3.0] - 2026-11-25
 
