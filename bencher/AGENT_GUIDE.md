@@ -57,9 +57,10 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
   `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
 - `bn.result_to_json(res, "result.json")` writes the metrics, claims and regressions of
-  one run; read the JSON yourself. For the health page that people read, write it with
-  `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`; the scorecard
-  (`bencher.scorecard.generate_scorecard(reports_dir)`) finds a summary only at that path.
+  one run; read the JSON yourself. For the health page that people read, the scorecard
+  (`bencher.scorecard.generate_scorecard(reports_dir)`) reads each tag folder below
+  `reports_dir`. Run with `bn.run(..., report_directory="<reports_dir>/<tag>")`, or write
+  the JSON with `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`.
 - A light install has no HTML report. `bn.run` skips the show with one log line and
   returns the results. `save`, `publish` and `report_directory` stop the run with an
   error before the first sample. The `adaptive` regression method skips its drift test
