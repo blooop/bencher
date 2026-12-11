@@ -341,7 +341,7 @@ class BenchRunner:
         report_directory: str | Path | None = None,
         publication: PublicationTarget | None = None,
         **kwargs: Any,
-    ) -> list[BenchCfg]:
+    ) -> list[Bench]:
         """Unified interface for running benchmarks.
 
         ``report_directory`` (or ``BENCHER_REPORT_DIR``) exports every requested
@@ -385,7 +385,8 @@ class BenchRunner:
             **kwargs: Deprecated ``level`` and ``cache_results`` aliases.
 
         Returns:
-            list[BenchCfg]: A list of benchmark configuration objects with results
+            list[Bench]: The Bench of each benchmark that ran; ``bench.results`` holds
+            its results
         """
         from bencher.utils import normalize_subsampling_divisions_kwargs
 

@@ -1,0 +1,78 @@
+# bencher: guide for AI agents
+
+bencher (PyPI `holobench`) is the run layer for measurements: typed sweep parameters,
+repeats, a sample cache, history over time, regression detection and a report layout
+that people already know. Read this before you choose bencher for a task, or choose
+another tool. The full docs are at https://bencher.readthedocs.io/en/latest/.
+
+## Choose the tool
+
+Use a bencher benchmark when the result will be run again, compared over time, or shown
+to other people. The reader then gets the report layout they know, and the next run
+reuses the sample cache (`cache_samples=True`) and the history (`over_time=True`).
+
+Use your own tools for a one-off exploratory question. Read the xarray dataset that a
+bencher result holds, and analyse it with pandas, xarray or plain Python:
+
+```python
+import bencher as bn
+res = bn.load_result("bencher-ab/candidate.pkl")  # or the return value of bench.plot_sweep(...)
+ds = res.to_xarray()                     # xr.Dataset: one dim per input, plus "repeat"
+ds["cost"].mean("repeat").to_dataframe()
+```
+
+`bn.save_result(res, "run.pkl")` writes a result; `bencher ab` writes `base.pkl` and
+`candidate.pkl` into its `--out` directory (default `./bencher-ab/`) for you.
+
+When a custom analysis is asked for a second time, move it into a bencher benchmark.
+
+## Match the shape of the question
+
+bencher sweeps a Cartesian grid of inputs. Keep the grid for questions that are a grid.
+For other shapes:
+
+- Search for the best inputs (adaptive search): `bench.optimize(n_trials=50, repeats=3)`
+  runs an Optuna study with no grid and returns an `OptimizeResult`: `best_params` and
+  `best_value` for one objective, `best_trials` for two or more. It needs `pip install "holobench[full]"` and a result variable with
+  `direction=bn.OptDir.minimize` or `maximize`.
+- Decide whether a test is flaky (a sequential test): `bn.sprt(run_once, bn.SprtCfg(...))`
+  runs until the evidence decides and returns an `SprtResult`. Its `.verdict` is
+  `bn.SprtVerdict.PASS`, `FLAKY` or `INCONCLUSIVE`; `.runs` and `.failure_runs` say how it
+  got there.
+- Bisection over commits, per-step logs and trajectories: use `git bisect`, a logger or a
+  trajectory tool. Record only the per-run summary (a final error, a success flag) as a
+  bencher result variable.
+
+## Get text output
+
+Read text, not the HTML report. These work on the light install (`pip install holobench`):
+
+- `bencher ab -- python my_bench.py` runs the bench on the base revision and on the
+  working tree, and writes `evidence.md` and `comparison.json` into `--out` (default
+  `./bencher-ab/`). The first line of `bencher-ab/evidence.md` is the verdict:
+  ``**bencher A/B:** 1 improved, 0 regressed, 0 unchanged — baseline `7d1bc11` → candidate `7d1bc11+dirty` ``
+  The bench file must exist on the base revision: commit a new bench first and pass that
+  commit as `--base`. Give each concurrent run its own `--out`.
+- `bencher compare base.pkl candidate.pkl --markdown evidence.md --json comparison.json`
+  diffs two saved results with the same output.
+- A claim on a result variable states what must be true, judged on the worst sample:
+  `cost = bn.ResultFloat(units="s", claim="< 5")`. The evidence then has a line such as
+  `` `cost` `< 5`: candidate holds (worst 1.6 at size=3, repeat=1) · baseline holds (worst 1.5 at size=3, repeat=1) ``.
+- `bn.result_to_json(res, "result.json")` writes the metrics, claims and regressions of
+  one run; read the JSON yourself. For the health page that people read, the scorecard
+  (`bencher.scorecard.generate_scorecard(reports_dir)`) reads each tag folder below
+  `reports_dir`. Run with `bn.run(..., report_directory="<reports_dir>/<tag>")`, or write
+  the JSON with `include_series=True` to `<reports_dir>/<tag>/<bench_name>.summary.json`.
+
+## Rules for every benchmark
+
+- Pass `show=False` in a script: the default `show=True` starts a report server and
+  waits for Enter.
+- Set `repeats` for a function with noise: `bn.run(example_fn, repeats=5, show=False)`.
+  One sample is not a result.
+- Make each independent parameter its own sweep variable; bencher builds the grid.
+- For history and regression checks, keep each run on the same history:
+  `bn.run(example_fn, repeats=5, over_time=True, show=False,
+  run_cfg=bn.BenchRunCfg(regression_detection=True))`.
+
+`bencher guide` prints this file.

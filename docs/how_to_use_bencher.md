@@ -7,6 +7,8 @@ optimization), see the [Feature Guide](intro.md).
 Install: `pip install "holobench[full]"` (plots and reports). Plain `pip install holobench`
 is [the light install](#the-light-install-and-the-full-extra).
 
+AI agents: run `bencher guide` first. It says when to use bencher and when not to (also at [llms.txt](https://bencher.readthedocs.io/en/latest/llms.txt)).
+
 ## Quick Start
 
 ```python

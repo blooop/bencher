@@ -421,3 +421,14 @@ class TestSamplingContext(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_run_says_it_returns_the_benches():
+    # bn.run returns what each bench function returns: a Bench, not a BenchCfg.
+    import bencher as bn
+    from bencher.bench_runner import BenchRunner
+
+    for fn in (bn.run, BenchRunner.run):
+        assert "list[Bench]" in str(fn.__annotations__["return"]), fn
+        assert "list[Bench]:" in (fn.__doc__ or ""), fn
+        assert "BenchCfg]" not in (fn.__doc__ or ""), fn
