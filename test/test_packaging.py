@@ -37,8 +37,17 @@ EXPECTED_FULL = {"holoviews", "hvplot", "panel", "optuna", "plotly", "sklearn", 
 TRANSITIVE_HEAVY = {"bokeh", "scipy", "tornado"}
 
 
+def _dist_name(requirement: str) -> str:
+    """The distribution name of *requirement*, normalized as pip reads it."""
+    # PEP 508: a name is letters, digits, "-", "_" and "."; anything else ends it.
+    match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement.strip())
+    name = match.group() if match else ""
+    # PEP 503: pip treats runs of "-", "_" and "." as one "-", case ignored.
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _import_name(requirement: str) -> str:
-    name = re.split(r"[\[<>=!~ ;]", requirement, maxsplit=1)[0].lower()
+    name = _dist_name(requirement)
     return IMPORT_NAME.get(name, name)
 
 
@@ -84,13 +93,43 @@ def test_the_docs_build_installs_the_full_extra() -> None:
     assert editable == ["- -e ../[full,rerun,seaborn]"], editable
 
 
+def _repeated_pins(lines: list[str]) -> set[str]:
+    """The names in *lines* that the full, rerun or seaborn extra already declares."""
+    extras = PROJECT["optional-dependencies"]
+    declared = {_dist_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
+    pinned = {
+        _dist_name(line) for line in lines if line.strip() and not line.lstrip().startswith("#")
+    }
+    return pinned & declared
+
+
 def test_docs_requirements_repeat_no_extra() -> None:
     """A second pin in docs/requirements.txt drifts from the extra it repeats."""
-    extras = PROJECT["optional-dependencies"]
-    declared = {_import_name(r) for name in ("full", "rerun", "seaborn") for r in extras[name]}
     lines = (ROOT / "docs" / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    pinned = {_import_name(line) for line in lines if line.strip()}
-    assert not pinned & declared
+    assert not _repeated_pins(lines)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "rerun_sdk>=0.33,<0.45",
+        "Rerun.SDK",
+        "rerun-sdk",
+        "  rerun-sdk>=0.33",
+        "rerun-sdk\t>=0.33",
+        "rerun-sdk(>=0.33)",
+        "rerun-sdk@ https://example.invalid/rerun_sdk.whl",
+    ],
+)
+def test_a_repeated_pin_is_caught_in_any_pip_spelling(spelling: str) -> None:
+    """pip reads ``rerun_sdk`` and ``Rerun.SDK`` as ``rerun-sdk`` (PEP 503), so the check must too."""
+    assert _repeated_pins([spelling]) == {"rerun-sdk"}
+
+
+def test_a_pin_is_compared_by_distribution_not_import_name() -> None:
+    """``sklearn`` is its own distribution on PyPI, not a second pin of ``scikit-learn``."""
+    assert _repeated_pins(["sklearn", "# scikit-learn", ""]) == set()
+    assert _repeated_pins(["scikit_learn"]) == {"scikit-learn"}
 
 
 def test_the_classifiers_name_every_supported_python() -> None:
@@ -100,6 +139,15 @@ def test_the_classifiers_name_every_supported_python() -> None:
     listed = {c for c in PROJECT["classifiers"] if re.fullmatch(r".* :: 3\.\d+", c)}
     assert listed == expected
     assert f"License :: OSI Approved :: {PROJECT['license']} License" in PROJECT["classifiers"]
+
+
+def test_the_classifiers_name_only_the_tested_operating_system() -> None:
+    """``bencher.complete_report`` imports ``fcntl``, so ``save_report`` fails on Windows.
+
+    CI runs on Linux only, so Linux is the one operating system the package claims.
+    """
+    listed = {c for c in PROJECT["classifiers"] if c.startswith("Operating System ::")}
+    assert listed == {"Operating System :: POSIX :: Linux"}
 
 
 # ---------------------------------------------------------------- the built wheel
