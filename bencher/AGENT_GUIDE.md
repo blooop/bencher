@@ -107,8 +107,8 @@ Read text, not the HTML report. These work on the light install (`pip install ho
   matters to you, well above the offset between runs.
 - `changed, size not clear`: the interval clears 0 but the mean does not clear the
   margin. Add repeats to pin the size. It is not a regression and never fails a run.
-- `not judged`: a cell with one sample on a side has no noise estimate. Give each cell 3
-  or more repeats on each side; in a compare, both sides must measure the cell.
+- `not judged`: a cell with one sample on each side has no noise estimate. Give each cell
+  3 or more repeats on each side; in a compare, both sides must measure the cell.
 - `not comparable`: the two sides share no point, or one is a grid and the other a points
   list. Sweep both sides the same way. A points compare uses only the points that both
   sides measured and lists the others in `unpaired.points`.
