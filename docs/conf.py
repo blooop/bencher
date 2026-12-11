@@ -55,12 +55,35 @@ html_extra_path = ["_extra"] if _extra_dir.is_dir() else []
 
 autoapi_dirs = ["../bencher"]
 autoapi_ignore = ["*example_*", "*example*", "*experimental*"]
+# The autoapi defaults without "private-members": a name that starts with "_" is not
+# public API, so the docs do not publish it.
+autoapi_options = [
+    "members",
+    "undoc-members",
+    "show-inheritance",
+    "show-module-summary",
+    "special-members",
+    "imported-members",
+]
 
 # autoapi documents most class attributes itself. Render a docstring's
 # "Attributes:" section as :ivar: fields on the class, not as a second ".. attribute::"
 # entry, so the same attribute is not described twice on one page. setup() below gives an
 # anchor to an :ivar: that autoapi does not document.
 napoleon_use_ivar = True
+
+# -- llms.txt ------------------------------------------------------------------
+# Serve the agent guide as llms.txt at the root of the built site. It is copied at
+# build time from the one source, bencher/AGENT_GUIDE.md, which also ships in the
+# wheel and prints with `bencher guide`.
+_AGENT_GUIDE = Path(__file__).parent.parent / "bencher" / "AGENT_GUIDE.md"
+
+
+def _write_llms_txt(app, exception):
+    if exception is None and app.builder.format == "html":
+        (Path(app.outdir) / "llms.txt").write_text(
+            _AGENT_GUIDE.read_text(encoding="utf-8"), encoding="utf-8"
+        )
 
 
 def _anchor_ivar_fields(app, domain, objtype, contentnode):
@@ -104,3 +127,4 @@ def _anchor_ivar_fields(app, domain, objtype, contentnode):
 
 def setup(app):
     app.connect("object-description-transform", _anchor_ivar_fields)
+    app.connect("build-finished", _write_llms_txt)

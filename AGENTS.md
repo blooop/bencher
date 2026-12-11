@@ -25,6 +25,8 @@ To test a specific example: `pixi run python bencher/example/example_simple_floa
 - **ALWAYS use the pixi environment for every command.** Never run raw `python`, `pytest`, `ruff`, or any other tool directly — always prefix with `pixi run` (e.g. `pixi run python ...`, `pixi run pytest ...`). This ensures the correct dependencies and environment are used.
 
 ### How to Use Bencher
+When to use bencher, and when not to, for an agent in another project: **[bencher/AGENT_GUIDE.md](bencher/AGENT_GUIDE.md)** (`bencher guide` prints it; the docs serve it as `llms.txt`). Keep it short and keep every API in it true.
+
 See **[docs/how_to_use_bencher.md](docs/how_to_use_bencher.md)** for the complete guide
 on using bencher — sweep types, result types, the `benchmark()` pattern, plot callbacks,
 and common mistakes. **Read this before writing any benchmark or example.**
