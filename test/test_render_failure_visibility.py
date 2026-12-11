@@ -8,12 +8,16 @@ was written *missing plots* while every caller-visible signal still said success
 already know which plot should have been there.
 """
 
+import functools
 import unittest
+import unittest.mock
 import warnings
 
 import panel as pn
+import pytest
 
 import bencher as bn
+import bencher.results.bench_result as bench_result_module
 from bencher.results.render_failure import RenderFailedWarning, report_render_failure
 
 
@@ -121,6 +125,32 @@ class TestFailureIsVisible(unittest.TestCase):
             warnings.simplefilter("always")
             self.res.to_auto(plot_list=[_failing_plot])
 
+    def test_failing_partial_leaves_a_pane_named_after_the_function(self):
+        """A ``functools.partial`` has no ``__name__``; its failure must still show as a pane."""
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panes = self.res.to_auto(plot_list=[functools.partial(_failing_plot)])
+        markers = [p.object for p in panes if isinstance(p, pn.pane.Markdown)]
+        assert any("Plot callback '_failing_plot' failed to render" in m for m in markers), markers
+
+    def test_failing_callback_with_a_bad_repr_leaves_a_pane(self):
+        """The pane name reads ``__name__`` first; a ``__repr__`` that raises is never called."""
+
+        class _BadRepr:
+            __name__ = "bad_repr_plot"
+
+            def __call__(self, _res, **_kwargs):
+                raise RuntimeError("synthetic plot failure")
+
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panes = self.res.to_auto(plot_list=[_BadRepr()])
+        markers = [p.object for p in panes if isinstance(p, pn.pane.Markdown)]
+        assert any("Plot callback 'bad_repr_plot' failed to render" in m for m in markers), markers
+
 
 class TestReportRenderFailureHelper(unittest.TestCase):
     def test_helper_warns_and_returns_a_pane(self):
@@ -221,7 +251,7 @@ class _CountingSweep(bn.ParametrizedSweep):
     """Counts its samples, so a test can see that the sweep ran to the end."""
 
     calls = 0
-    x = bn.FloatSweep(default=0, bounds=[0, 1], samples=3)
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
     y = bn.ResultFloat()
 
     def benchmark(self):
@@ -235,6 +265,14 @@ def _raising_plot_callback(_res):
 
 def _good_plot_callback(_res):
     return pn.pane.Markdown("GOOD_PLOT_CALLBACK")
+
+
+_LATER_CALLS: list[int] = []
+
+
+def _later_plot_callback(_res):
+    _LATER_CALLS.append(1)
+    return pn.pane.Markdown("LATER_PLOT_CALLBACK")
 
 
 class TestPlotCallbackFailureIsVisible(unittest.TestCase):
@@ -251,7 +289,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
                 "cb",
                 input_vars=["x"],
                 result_vars=["y"],
-                run_cfg=bn.BenchRunCfg(cache_samples=False),
+                run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=3),
             )
             plotted = res.plot()
         assert _CountingSweep.calls == 3
@@ -267,6 +305,196 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         report_texts = "\n".join(_pane_texts(bench.report.pane))
         assert "failed to render" in report_texts
         assert "GOOD_PLOT_CALLBACK" in report_texts
+
+    def test_warning_as_error_still_runs_every_callback(self):
+        # Under `-W error` the warning must still raise, but only after every
+        # callback has run and every failure pane has been built.
+        _LATER_CALLS.clear()
+        bench = bn.Bench("plot_callback_failure_strict", _CountingSweep())
+        res = bench.plot_sweep(
+            "cb_strict",
+            input_vars=["x"],
+            result_vars=["y"],
+            run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+        )
+        res.bench_cfg.plot_callbacks = [_raising_plot_callback, _later_plot_callback]
+        built_panes = []
+
+        def _spy_report(what, exc):
+            pane = report_render_failure(what, exc)
+            built_panes.append(pane.name)
+            return pane
+
+        with (
+            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="bad plot callback"),
+        ):
+            res.plot()
+        assert _LATER_CALLS == [1], "a callback after the failed one must still run"
+        assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
+
+
+_LATER_AUTO_CALLS: list[int] = []
+
+
+def _later_auto_plot(_res, **_kwargs):
+    _LATER_AUTO_CALLS.append(1)
+    return pn.pane.Markdown("LATER_AUTO_PLOT")
+
+
+class TestToAutoWarningAsError(unittest.TestCase):
+    """``to_auto`` keeps the ``plot()`` contract when render warnings are errors."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_warning_as_error_still_runs_every_callback(self):
+        _LATER_AUTO_CALLS.clear()
+        with (
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic plot failure"),
+        ):
+            self.res.to_auto(plot_list=[_failing_plot, _later_auto_plot])
+        assert _LATER_AUTO_CALLS == [1], "a callback after the failed one must still run"
+
+    def test_failing_plugin_does_not_stop_the_callbacks(self):
+        _LATER_AUTO_CALLS.clear()
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic plugin failure"),
+        ):
+            self.res.to_auto(plot_list=[_later_auto_plot])
+        assert _LATER_AUTO_CALLS == [1], "a callback after a failed plugin must still run"
+
+
+_LATER_PANEL_CALLS: list[int] = []
+
+
+def _failing_extra_panel(_res):
+    raise RuntimeError("synthetic extra panel failure")
+
+
+def _later_extra_panel(_res):
+    _LATER_PANEL_CALLS.append(1)
+    return pn.pane.Markdown("LATER_EXTRA_PANEL")
+
+
+class TestExtraPanelWarningAsError(unittest.TestCase):
+    """``to_auto_plots`` keeps the ``plot()`` contract for ``extra_panels``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_warning_as_error_still_builds_the_whole_report(self):
+        # Under `-W error` the warning must still raise, but only after every extra
+        # panel has run and the rest of the report has been built.
+        _LATER_PANEL_CALLS.clear()
+        built_panes = []
+
+        def _spy_report(what, exc):
+            pane = report_render_failure(what, exc)
+            built_panes.append(pane.name)
+            return pane
+
+        with (
+            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(
+                self.res.bench_cfg,
+                "to_post_description",
+                wraps=self.res.bench_cfg.to_post_description,
+            ) as post_description,
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic extra panel failure"),
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        assert _LATER_PANEL_CALLS == [1], "a panel after the failed one must still run"
+        assert built_panes == ["Extra panel '_failing_extra_panel' (failed)"]
+        post_description.assert_called_once()
+
+    def test_failure_pane_and_later_panel_both_show(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        texts = _pane_texts(panel)
+        assert "Extra panel '_failing_extra_panel' failed to render" in "\n".join(texts)
+        assert "LATER_EXTRA_PANEL" in texts
+        render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert len(render_warnings) == 1
+        assert render_warnings[0].filename == __file__
+
+    def test_later_report_error_still_emits_the_held_warning(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match="later section failed"):
+                self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert len(render_warnings) == 1
+
+    def test_warning_as_error_does_not_replace_a_later_report_error(self):
+        with (
+            unittest.mock.patch.object(
+                self.res, "_pane_group_section", side_effect=ValueError("later section failed")
+            ),
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(ValueError, match="later section failed"),
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+
+
+class TestExtraPanelFailureName(unittest.TestCase):
+    """The failure pane for an ``extra_panels`` entry reads ``__name__`` before ``repr``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _sweep_result()
+
+    def test_failing_extra_panel_with_a_bad_repr_leaves_a_pane(self):
+        class _BadRepr:
+            __name__ = "bad_repr_panel"
+
+            def __call__(self, _res):
+                raise RuntimeError("synthetic panel failure")
+
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_BadRepr()])
+        texts = "\n".join(_pane_texts(panel))
+        assert "Extra panel 'bad_repr_panel' failed to render" in texts
+
+    def test_own_name_wins_over_an_unnamed_func_attribute(self):
+        class _Unnamed:
+            def __repr__(self):
+                raise RuntimeError("repr must not be called")
+
+        class _NamedWithFunc:
+            __name__ = "named_panel"
+            func = _Unnamed()
+
+            def __call__(self, _res):
+                raise RuntimeError("synthetic panel failure")
+
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            panel = self.res.to_auto_plots(extra_panels=[_NamedWithFunc()])
+        texts = "\n".join(_pane_texts(panel))
+        assert "Extra panel 'named_panel' failed to render" in texts
 
 
 if __name__ == "__main__":

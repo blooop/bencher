@@ -952,10 +952,16 @@ class Bench(BenchPlotServer):
         try:
             return self._run_sweep(bench_cfg, run_cfg, time_src, sample_order)
         finally:
-            # The benchmark_inputs and history caches each hold an open sqlite
-            # connection. Close them when the sweep ends, also when it raises;
-            # the next sweep on this Bench opens them again on first access.
-            self._collector.close_caches()
+            # The benchmark_inputs, history and sample caches each hold an open
+            # sqlite connection. Close them when the sweep ends, also when it
+            # raises; the next sweep on this Bench opens them again on first access.
+            # The nested finally closes the sample cache also when a collector
+            # cache fails to close.
+            try:
+                self._collector.close_caches()
+            finally:
+                if self.sample_cache is not None:
+                    self.sample_cache.close_db()
 
     def _run_sweep(
         self,
@@ -964,8 +970,16 @@ class Bench(BenchPlotServer):
         time_src: datetime | None,
         sample_order: SampleOrder,
     ) -> BenchResult:
-        """Body of :meth:`run_sweep`; the caller closes the collector caches."""
+        """Body of :meth:`run_sweep`; the caller closes the collector and sample caches."""
         timings = SweepTimings()
+
+        if self.sample_cache is not None and self.sample_cache.database_missing():
+            # clear_all() deleted the cache directory under this live Bench. diskcache
+            # would reconnect to the deleted file and fail, so close the old cache (a
+            # failed sweep can leave its executor running) and let the code below open
+            # a new one.
+            self.sample_cache.close()
+            self.sample_cache = None
 
         if caches_disabled_by_env():
             # A launcher comparing two revisions (bencher ab) needs samples from this
@@ -1676,54 +1690,59 @@ class Bench(BenchPlotServer):
         run_cfg_for_cache = deepcopy(run_cfg)
         run_cfg_for_cache.overwrite_sample_cache = False
         self.sample_cache = self.init_sample_cache(run_cfg_for_cache)
+        try:
+            # --- determine optimisation directions --------------------------
+            targets = bench_cfg.optuna_targets(as_var=True)
+            if not targets:
+                logger.warning(
+                    "No result variables with an optimization direction found. "
+                    "Skipping optimization. Set direction=OptDir.minimize or "
+                    "OptDir.maximize on your ResultFloat to enable optimization."
+                )
+                return None
+            directions = [t.direction for t in targets]
+            target_names = [t.name for t in targets]
 
-        # --- determine optimisation directions --------------------------
-        targets = bench_cfg.optuna_targets(as_var=True)
-        if not targets:
-            logger.warning(
-                "No result variables with an optimization direction found. "
-                "Skipping optimization. Set direction=OptDir.minimize or "
-                "OptDir.maximize on your ResultFloat to enable optimization."
-            )
-            return None
-        directions = [t.direction for t in targets]
-        target_names = [t.name for t in targets]
-
-        # --- create study -----------------------------------------------
-        if sampler is None:
-            sampler = optuna.samplers.TPESampler()
-        study = optuna.create_study(
-            sampler=sampler,
-            directions=directions,
-            study_name=title,
-        )
-
-        # --- warm-start from cache / prior results ----------------------
-        n_warm = 0
-        if warm_start:
-            n_warm = self._warm_start_from_cache(
-                study, bench_cfg, input_vars_in, constant_inputs, target_names
+            # --- create study -----------------------------------------------
+            if sampler is None:
+                sampler = optuna.samplers.TPESampler()
+            study = optuna.create_study(
+                sampler=sampler,
+                directions=directions,
+                study_name=title,
             )
 
-        # --- run optimisation -------------------------------------------
-        sample_vars = [r for r in result_vars_only if isinstance(r, ResultFloat)]
-        samples: list[dict] = []
-        objective = self._make_optuna_objective(
-            optuna_vars,
-            constant_inputs,
-            target_names,
-            bench_cfg.tag,
-            agg_vars=agg_vars,
-            agg_callable=agg_callable,
-            repeats=repeats,
-            samples=samples,
-            sample_names=[r.name for r in sample_vars],
-        )
-        study.optimize(objective, n_trials=n_trials, catch=catch)
+            # --- warm-start from cache / prior results ----------------------
+            n_warm = 0
+            if warm_start:
+                n_warm = self._warm_start_from_cache(
+                    study, bench_cfg, input_vars_in, constant_inputs, target_names
+                )
 
-        # --- clean up cache -------------------------------------------------
-        logger.info(self.sample_cache.stats())
-        self.sample_cache.close()
+            # --- run optimisation -------------------------------------------
+            sample_vars = [r for r in result_vars_only if isinstance(r, ResultFloat)]
+            samples: list[dict] = []
+            objective = self._make_optuna_objective(
+                optuna_vars,
+                constant_inputs,
+                target_names,
+                bench_cfg.tag,
+                agg_vars=agg_vars,
+                agg_callable=agg_callable,
+                repeats=repeats,
+                samples=samples,
+                sample_names=[r.name for r in sample_vars],
+            )
+            study.optimize(objective, n_trials=n_trials, catch=catch)
+
+            # --- clean up cache -------------------------------------------------
+            logger.info(self.sample_cache.stats())
+            self.sample_cache.close()
+        finally:
+            # Close the sample cache also when the study raises or returns early,
+            # as run_sweep does; the next call on this Bench opens it again.
+            if self.sample_cache is not None:
+                self.sample_cache.close_db()
 
         samples_res = self._optimize_samples_result(
             samples, [v.name for v in optuna_vars + agg_vars], sample_vars, title, plot
