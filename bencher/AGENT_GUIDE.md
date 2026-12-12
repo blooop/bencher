@@ -131,6 +131,6 @@ Read text, not the HTML report. These work on the light install (`pip install ho
 - `cache_samples=True` keys each sample on its inputs, not on your code. After a code
   change it returns the old samples: never compare or check regressions with it on.
   `bencher ab` turns it off for you.
-- A points sweep reuses the samples of a grid only when that grid ran with
-  `cache_samples=True` and gave the worker Python scalars (a `bn.sweep` list, `IntSweep`,
-  `StringSweep`, `BoolSweep`); a `FloatSweep` from bounds gives numpy floats that key apart.
+- A points sweep reuses the samples of a grid when that grid ran with
+  `cache_samples=True`. The key hashes a numpy scalar as its Python twin, so a
+  `FloatSweep` grid point and the same point in a `PointsSweep` share one entry.

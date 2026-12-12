@@ -64,11 +64,17 @@ from bencher.sweep_executor import (
     worker_kwargs_wrapper,
 )
 from bencher.sweep_timings import SweepTimings, phase_timer
-from bencher.utils import AGG_FN_MAP, AggFn, normalize_agg_fn, params_to_str, resolve_aggregate
+from bencher.utils import (
+    AGG_FN_MAP,
+    AggFn,
+    normalize_agg_fn,
+    params_to_str,
+    resolve_aggregate,
+    sample_cache_key,
+)
 from bencher.variables.inputs import IntSweep, PointsSweep, _point_keys
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 from bencher.variables.results import SCALAR_RESULT_TYPES, ResultFloat, ResultHmap
-from bencher.variables.sweep_base import hash_sha1
 from bencher.warm_start import (
     OTHER_TAG,
     WARM_STARTED,  # noqa: F401 - re-exported: tests and callers read it here
@@ -1904,7 +1910,7 @@ class Bench(BenchPlotServer):
         run_cfg.samples_per_var = None
         # Neither cache can see the designs: they live in the closure below, while
         # `hash_persistent` is built from this sweep's vars and the per-sample key is
-        # `hash_sha1((sorted(job_args), tag))` -- and the only input here is a rank,
+        # `sample_cache_key(job_args, tag)` -- and the only input here is a rank,
         # which is the same 0..n-1 for every front. So a second front over the same
         # bench was served the first one's samples under its own coordinates.
         run_cfg.cache_results = False
@@ -2127,8 +2133,8 @@ class Bench(BenchPlotServer):
 
     @staticmethod
     def _build_cache_key(inputs: dict, tag: str) -> str:
-        """Build a deterministic cache key from an input dict and tag."""
-        return hash_sha1((sorted(inputs.items()), tag))
+        """Build the per-sample cache key, the same key as the sweep path."""
+        return sample_cache_key(inputs, tag)
 
     def _warm_from_results(
         self,

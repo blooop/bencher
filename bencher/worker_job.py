@@ -7,7 +7,7 @@ from typing import Any
 from bencher.utils import hmap_canonical_input
 from bencher.variables.inputs import _SweepPoint
 
-from .utils import hash_sha1
+from .utils import sample_cache_key
 
 
 @dataclass
@@ -91,5 +91,7 @@ class WorkerJob:
         such as repeat and time. The hash of the benchmark sweep as a whole
         (without the repeats hash) is kept separately in
         :attr:`bench_cfg_sample_hash` and deliberately not folded in here.
+        A numpy scalar input is hashed as its Python twin (see
+        :func:`bencher.utils.sample_cache_key`).
         """
-        return hash_sha1((self.fn_inputs_sorted, self.tag))
+        return sample_cache_key(self.function_input, self.tag)

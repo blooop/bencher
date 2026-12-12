@@ -110,6 +110,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+- **A grid and a points sweep share sample-cache entries.** The per-sample cache key
+  is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
+  `np.float64(0.3)` where a `PointsSweep` or an optimizer gives `0.3`. The two texts
+  differ, so a points sweep over values that a grid had run missed the cache. The key
+  now hashes a numpy scalar (float, int, bool, string) as its Python twin. `1`, `1.0`
+  and `True` stay three keys, as before. A key of plain Python inputs does not change.
+  **One cache miss:** samples cached by a `FloatSweep` grid, or by any grid with a
+  numpy-typed input, run again one time, and their cached media move to the new key.
 - **Warm start no longer seeds a study with samples measured under other constants or
   another tag.** A study at `offset=50` took the samples of a study at `offset=0` and
   reported a best value of 0.2, where every design it can measure reads 50.2 or more. A
