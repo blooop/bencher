@@ -462,6 +462,47 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
         assert built_panes == ["Extra panel '_failing_extra_panel' (failed)"]
         post_description.assert_called_once()
 
+    def test_warning_as_error_reports_a_failed_panel_and_a_failed_plugin(self):
+        # The plugin fails inside the nested to_auto calls. Under `-W error` both
+        # failures must come out, after the whole report is built.
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            unittest.mock.patch.object(
+                self.res.bench_cfg,
+                "to_post_description",
+                wraps=self.res.bench_cfg.to_post_description,
+            ) as post_description,
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning) as raised,
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+        assert "synthetic extra panel failure" in reported
+        assert "synthetic plugin failure" in reported
+        post_description.assert_called_once()
+
+    def test_failed_panel_and_failed_plugin_both_warn(self):
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        msgs = [str(w.message) for w in caught if issubclass(w.category, RenderFailedWarning)]
+        assert any("synthetic extra panel failure" in m for m in msgs)
+        assert any("synthetic plugin failure" in m for m in msgs)
+        assert all(w.filename == __file__ for w in caught if w.category is RenderFailedWarning)
+
     def test_failure_pane_and_later_panel_both_show(self):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")

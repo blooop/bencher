@@ -79,10 +79,24 @@ class HeldRenderFailures:
         return pane
 
     def release(self) -> None:
-        """Emit the held warnings, attributed to the caller of the rendering method."""
+        """Emit the held warnings, attributed to the caller of the rendering method.
+
+        Every held warning is emitted, also when a filter turns one into an error.
+        The first such error is then raised, and each later one is attached to it
+        as a note, so no failure is lost.
+        """
         held, self._held = self._held, []
+        first: Warning | None = None
         for w in held:
-            warnings.warn(w.message, stacklevel=3)
+            try:
+                warnings.warn(w.message, stacklevel=3)
+            except Warning as err:
+                if first is None:
+                    first = err
+                else:
+                    first.add_note(str(err))
+        if first is not None:
+            raise first
 
     def release_on_error(self) -> None:
         """Emit the held warnings while an exception propagates.

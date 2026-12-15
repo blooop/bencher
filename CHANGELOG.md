@@ -120,6 +120,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loops: the regression overlays, the optuna plots of each result in
   `bn.run(..., optimise=N)`, and the optuna plots of each study. Each loop now holds the
   `RenderFailedWarning`, finishes, and then emits it, as `plot()` and `to_auto()` do.
+- **Under `-W error`, `to_auto_plots` reports every render failure.** A failed
+  `extra_panels` entry and a failed plot plugin used to give only the plugin warning,
+  and the report stopped there. The nested `to_auto` calls now hold their failures with
+  the report's own, so the whole report builds first. Then the first failure raises,
+  and each later one is a note on it. Without `-W error`, every failure warns, and the
+  warning points at the caller's line.
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A grid and a points sweep share sample-cache entries.** The per-sample cache key
   is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
