@@ -415,7 +415,7 @@ def test_failed_optuna_plot_does_not_stop_the_later_plots_under_warnings_as_erro
 def _res_with_failing_history_and_later_key_error(monkeypatch, name):
     import optuna.visualization
 
-    import bencher.results.optuna_result as optuna_result
+    from bencher.results import optuna_result
 
     bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=1))
     res = bench.plot_sweep(
