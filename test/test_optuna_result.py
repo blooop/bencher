@@ -410,3 +410,56 @@ def test_failed_optuna_plot_does_not_stop_the_later_plots_under_warnings_as_erro
     ):
         res.collect_optuna_plots()
     assert len(calls) == 2, "the plot for the second study must still run"
+
+
+def _res_with_failing_history_and_later_key_error(monkeypatch, name):
+    import optuna.visualization
+
+    import bencher.results.optuna_result as optuna_result
+
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=1))
+    res = bench.plot_sweep(
+        name,
+        input_vars=[BenchableObject.param.float1],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=1),
+        plot_callbacks=False,
+    )
+
+    def _failing_history(*_args, **_kwargs):
+        raise ValueError("synthetic history failure")
+
+    def _failing_summary(*_args, **_kwargs):
+        raise KeyError("later study step failed")
+
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    monkeypatch.setattr(optuna_result, "summarise_trial", _failing_summary)
+    return res
+
+
+def test_warning_as_error_does_not_replace_a_later_optuna_error(monkeypatch):
+    """Under `-W error` the held plot failure must not replace an error that escapes the study."""
+    from bencher.results.render_failure import RenderFailedWarning
+
+    res = _res_with_failing_history_and_later_key_error(monkeypatch, "test_optuna_err_as_error")
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(KeyError, match="later study step failed"),
+    ):
+        res.to_optuna_plots()
+
+
+def test_later_optuna_error_still_emits_the_held_warning(monkeypatch):
+    """An error that escapes the study still lets the held plot failure warn once."""
+    from bencher.results.render_failure import RenderFailedWarning
+
+    res = _res_with_failing_history_and_later_key_error(monkeypatch, "test_optuna_err_warns")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(KeyError, match="later study step failed"):
+            res.to_optuna_plots()
+    render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+    assert len(render_warnings) == 1
+    message = str(render_warnings[0].message)
+    assert "_failing_history" in message
+    assert "synthetic history failure" in message
