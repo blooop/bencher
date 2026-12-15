@@ -22,10 +22,13 @@ import contextlib
 import logging
 import traceback
 import warnings
-from collections.abc import Iterator
 from contextvars import ContextVar
+from typing import TYPE_CHECKING
 
 from bencher.optional_deps import pn
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
