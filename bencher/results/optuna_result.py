@@ -19,7 +19,7 @@ from bencher.optuna_conversions import (
     sweep_var_to_suggest,
 )
 from bencher.results.bench_result_base import BenchResultBase, ReduceType
-from bencher.results.render_failure import HeldRenderFailures, enclosing_render_failures
+from bencher.results.render_failure import held_render_failures
 
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only used inside collect_optuna_plots(), so import it lazily there.
@@ -421,9 +421,7 @@ class OptunaResult(BenchResultBase):
         study_panes = []
         # Held, so that under `-W error` a failed plot does not stop the later ones.
         # Inside an enclosing rendering loop, that loop's holder releases them.
-        enclosing = enclosing_render_failures()
-        failures = enclosing if enclosing is not None else HeldRenderFailures()
-        try:
+        with held_render_failures() as failures:
             for study, tab_name in zip(self.studies, tab_names, strict=True):
                 study_pane = pn.Column()
                 param_str = []
@@ -524,12 +522,6 @@ class OptunaResult(BenchResultBase):
                 )
 
                 study_panes.append((tab_name, study_pane))
-        except BaseException:
-            if enclosing is None:
-                failures.release_on_error()
-            raise
-        if enclosing is None:
-            failures.release()
 
         if len(study_panes) == 1:
             return study_panes[0][1]

@@ -7,7 +7,6 @@ from bencher.optional_deps import full_install_required, optuna, pn
 
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only needed by param_importance(), so import it lazily there.
-from bencher.results.render_failure import HeldRenderFailures, report_render_failure
 from bencher.variables.inputs import (
     BoolSweep,
     EnumSweep,
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
     import param
 
     from bencher.bench_cfg import BenchCfg
+    from bencher.results.render_failure import HeldRenderFailures
     from bencher.variables.parametrised_sweep import ParametrizedSweep
 
 logger = logging.getLogger(__name__)
@@ -198,8 +198,8 @@ def _plot_failure_pane(
     plot_fn: Callable,
     exc: Exception,
     *,
+    failures: HeldRenderFailures,
     unexpected: bool = False,
-    failures: HeldRenderFailures | None = None,
 ) -> pn.pane.Markdown:
     """Build the error pane that replaces a plot that failed to render.
 
@@ -207,8 +207,7 @@ def _plot_failure_pane(
     an extra ERROR log naming the type, because an unanticipated type here is a
     signal that the expected-failure tuple has fallen out of date.
 
-    *failures*, when given, holds the warning for the caller to release after its
-    loop; without it the warning is emitted at once.
+    *failures* holds the warning for the caller to release after its loop.
     """
     fn_name = getattr(plot_fn, "__name__", str(plot_fn))
     if unexpected:
@@ -218,17 +217,14 @@ def _plot_failure_pane(
             fn_name,
             exc_info=exc,
         )
-    what = f"Optuna plot '{fn_name}'"
-    if failures is not None:
-        return failures.report(what, exc)
-    return report_render_failure(what, exc)
+    return failures.report(f"Optuna plot '{fn_name}'", exc)
 
 
 def _append_safe(
     row: pn.layout.ListPanel,
     plot_fn: Callable,
     *args: Any,
-    failures: HeldRenderFailures | None = None,
+    failures: HeldRenderFailures,
     **kwargs: Any,
 ) -> None:
     """Append a plot to *row*, surfacing any exception instead of propagating.
@@ -238,8 +234,8 @@ def _append_safe(
     away the whole run's results to report one missing plot. A visible error
     pane costs nothing and keeps the rest of the report.
 
-    Pass *failures* from a caller that appends several plots: it holds the
-    warning, so under ``-W error`` one failed plot does not stop the later ones.
+    *failures* holds the warning, so under ``-W error`` one failed plot does not
+    stop the later ones, and the warning cannot raise inside this ``except``.
     """
     try:
         row.append(plot_fn(*args, **kwargs))
@@ -254,7 +250,7 @@ def _append_safe_sized(
     plot_fn: Callable,
     width: int,
     *args: Any,
-    failures: HeldRenderFailures | None = None,
+    failures: HeldRenderFailures,
     **kwargs: Any,
 ) -> None:
     """Like _append_safe but sets a consistent width on the resulting plotly figure."""
