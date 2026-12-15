@@ -361,7 +361,6 @@ class TestOptunaReportRouting(unittest.TestCase):
             )
 
 
-
 def test_building_a_study_does_not_silence_later_user_warnings():
     """A study build must not leave a process-wide filter that drops every UserWarning.
 
@@ -381,3 +380,33 @@ def test_building_a_study_does_not_silence_later_user_warnings():
         res.bench_result_to_study(include_meta=True)
         warnings.warn("a later user warning", UserWarning, stacklevel=1)
     assert any("a later user warning" in str(w.message) for w in caught)
+
+
+def test_failed_optuna_plot_does_not_stop_the_later_plots_under_warnings_as_errors(monkeypatch):
+    """Under `-W error` a failed optuna plot still raises, but only after the later plots ran."""
+    import optuna.visualization
+
+    from bencher.results.render_failure import RenderFailedWarning
+
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=2))
+    res = bench.plot_sweep(
+        "test_optuna_held_failures",
+        input_vars=[BenchableObject.param.float1, BenchableObject.param.float2],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=2),
+        plot_callbacks=False,
+    )
+    calls = []
+
+    def _failing_history(*_args, **_kwargs):
+        calls.append(1)
+        raise ValueError("synthetic history failure")
+
+    # repeats=2 builds two studies, so the history plot runs once for each.
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="synthetic history failure"),
+    ):
+        res.collect_optuna_plots()
+    assert len(calls) == 2, "the plot for the second study must still run"

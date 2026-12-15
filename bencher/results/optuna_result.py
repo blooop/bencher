@@ -19,6 +19,7 @@ from bencher.optuna_conversions import (
     sweep_var_to_suggest,
 )
 from bencher.results.bench_result_base import BenchResultBase, ReduceType
+from bencher.results.render_failure import HeldRenderFailures
 
 # NOTE: `optuna.visualization` pulls in sklearn's fANOVA evaluator (~3s at
 # import). It is only used inside collect_optuna_plots(), so import it lazily there.
@@ -418,100 +419,113 @@ class OptunaResult(BenchResultBase):
         plot_w = self.bench_cfg.plot_width or self.bench_cfg.plot_size or 600
         target_names = self.bench_cfg.optuna_targets()
         study_panes = []
-        for study, tab_name in zip(self.studies, tab_names, strict=True):
-            study_pane = pn.Column()
-            param_str = []
+        # Held, so that under `-W error` a failed plot does not stop the later ones.
+        failures = HeldRenderFailures()
+        try:
+            for study, tab_name in zip(self.studies, tab_names, strict=True):
+                study_pane = pn.Column()
+                param_str = []
 
-            if len(target_names) > 1:
-                # --- Per-objective columns: optimization history ---
-                history_row = pn.Row()
-                for idx, tgt in enumerate(target_names):
+                if len(target_names) > 1:
+                    # --- Per-objective columns: optimization history ---
+                    history_row = pn.Row()
+                    for idx, tgt in enumerate(target_names):
 
-                    def _target_hist(t: FrozenTrial, i: int = idx) -> float:
-                        return t.values[i]
+                        def _target_hist(t: FrozenTrial, i: int = idx) -> float:
+                            return t.values[i]
 
-                    col = pn.Column(pn.pane.Markdown(f"## {tgt}"))
+                        col = pn.Column(pn.pane.Markdown(f"## {tgt}"))
+                        _append_safe_sized(
+                            col,
+                            plot_optimization_history,
+                            plot_w,
+                            study,
+                            target=_target_hist,
+                            target_name=tgt,
+                            failures=failures,
+                        )
+                        history_row.append(col)
+                    study_pane.append(history_row)
+
+                    # --- Parameter importance (all inputs, per objective target) ---
+                    if _study_has_multiple_params(study):
+                        try:
+                            study_pane.append(param_importance(self.bench_cfg, study, plot_w))
+                        except RuntimeError as e:
+                            study_pane.append(f"Error generating parameter importance: {e!s}")
+
+                    # --- Pareto Front ---
+                    if self.bench_cfg.post_description:
+                        study_pane.append(pn.pane.Markdown(self.bench_cfg.post_description))
+                    if len(target_names) <= MAX_PARETO_OBJECTIVES:
+                        _append_safe(
+                            study_pane,
+                            plot_pareto_front,
+                            study,
+                            target_names=target_names,
+                            include_dominated_trials=False,
+                            failures=failures,
+                        )
+                    else:
+                        logger.info("plotting pareto front of first 3 result variables")
+                        _append_safe(
+                            study_pane,
+                            plot_pareto_front,
+                            study,
+                            targets=lambda t: (t.values[0], t.values[1], t.values[2]),
+                            target_names=target_names[:3],
+                            include_dominated_trials=False,
+                            failures=failures,
+                        )
+                        if pareto_width is not None and hasattr(study_pane[-1], "width"):
+                            study_pane[-1].width = pareto_width
+                        if pareto_height is not None and hasattr(study_pane[-1], "height"):
+                            study_pane[-1].height = pareto_height
+
+                    param_str.append(
+                        f"    Number of trials on the Pareto front: {len(study.best_trials)}"
+                    )
+                    for t in study.best_trials:
+                        param_str.extend(summarise_trial(t, self.bench_cfg))
+
+                else:
                     _append_safe_sized(
-                        col,
+                        study_pane,
                         plot_optimization_history,
                         plot_w,
                         study,
-                        target=_target_hist,
-                        target_name=tgt,
+                        failures=failures,
                     )
-                    history_row.append(col)
-                study_pane.append(history_row)
 
-                # --- Parameter importance (all inputs, per objective target) ---
-                if _study_has_multiple_params(study):
-                    try:
-                        study_pane.append(param_importance(self.bench_cfg, study, plot_w))
-                    except RuntimeError as e:
-                        study_pane.append(f"Error generating parameter importance: {e!s}")
+                    if _study_has_multiple_params(study):
+                        try:
+                            study_pane.append(
+                                plot_param_importances(study, target_name=target_names[0])
+                            )
+                        except RuntimeError as e:
+                            study_pane.append(
+                                pn.pane.Markdown(f"**Parameter importance unavailable**: {e}")
+                            )
 
-                # --- Pareto Front ---
-                if self.bench_cfg.post_description:
-                    study_pane.append(pn.pane.Markdown(self.bench_cfg.post_description))
-                if len(target_names) <= MAX_PARETO_OBJECTIVES:
-                    _append_safe(
-                        study_pane,
-                        plot_pareto_front,
-                        study,
-                        target_names=target_names,
-                        include_dominated_trials=False,
-                    )
-                else:
-                    logger.info("plotting pareto front of first 3 result variables")
-                    _append_safe(
-                        study_pane,
-                        plot_pareto_front,
-                        study,
-                        targets=lambda t: (t.values[0], t.values[1], t.values[2]),
-                        target_names=target_names[:3],
-                        include_dominated_trials=False,
-                    )
-                    if pareto_width is not None and hasattr(study_pane[-1], "width"):
-                        study_pane[-1].width = pareto_width
-                    if pareto_height is not None and hasattr(study_pane[-1], "height"):
-                        study_pane[-1].height = pareto_height
+                    param_str.extend(summarise_trial(study.best_trial, self.bench_cfg))
 
-                param_str.append(
-                    f"    Number of trials on the Pareto front: {len(study.best_trials)}"
-                )
-                for t in study.best_trials:
-                    param_str.extend(summarise_trial(t, self.bench_cfg))
-
-            else:
-                _append_safe_sized(
-                    study_pane,
-                    plot_optimization_history,
-                    plot_w,
-                    study,
+                kwargs = (
+                    {"height": 500, "scroll": True} if len(param_str) > SCROLL_PARAM_LINES else {}
                 )
 
-                if _study_has_multiple_params(study):
-                    try:
-                        study_pane.append(
-                            plot_param_importances(study, target_name=target_names[0])
-                        )
-                    except RuntimeError as e:
-                        study_pane.append(
-                            pn.pane.Markdown(f"**Parameter importance unavailable**: {e}")
-                        )
+                param_str = "\n".join(param_str)
+                study_pane.append(
+                    pn.Row(
+                        pn.pane.Markdown(f"## Best Parameters\n```text\n{param_str}"),
+                        **kwargs,
+                    ),
+                )
 
-                param_str.extend(summarise_trial(study.best_trial, self.bench_cfg))
-
-            kwargs = {"height": 500, "scroll": True} if len(param_str) > SCROLL_PARAM_LINES else {}
-
-            param_str = "\n".join(param_str)
-            study_pane.append(
-                pn.Row(
-                    pn.pane.Markdown(f"## Best Parameters\n```text\n{param_str}"),
-                    **kwargs,
-                ),
-            )
-
-            study_panes.append((tab_name, study_pane))
+                study_panes.append((tab_name, study_pane))
+        except BaseException:
+            failures.release_on_error()
+            raise
+        failures.release()
 
         if len(study_panes) == 1:
             return study_panes[0][1]

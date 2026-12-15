@@ -18,6 +18,7 @@ The logger call is kept for callers that already capture it.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import traceback
 import warnings
@@ -56,3 +57,40 @@ def report_render_failure(what: str, exc: BaseException) -> pn.pane.Markdown:
         "is missing, so an incomplete report cannot be mistaken for a complete one.",
         name=f"{what} (failed)",
     )
+
+
+class HeldRenderFailures:
+    """Report render failures, but hold their warnings until every plot has run.
+
+    A filter that turns the warning into an error (``-W error``) would otherwise
+    raise inside report_render_failure, before it builds the failure pane, and stop
+    the plots after the failed one. Call :meth:`release` after the loop to emit the
+    held warnings, so such a filter still raises, once every plot has had its turn.
+    """
+
+    def __init__(self) -> None:
+        self._held: list[warnings.WarningMessage] = []
+
+    def report(self, what: str, exc: BaseException) -> pn.pane.Markdown:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            pane = report_render_failure(what, exc)
+        self._held.extend(caught)
+        return pane
+
+    def release(self) -> None:
+        """Emit the held warnings, attributed to the caller of the rendering method."""
+        held, self._held = self._held, []
+        for w in held:
+            warnings.warn(w.message, stacklevel=3)
+
+    def release_on_error(self) -> None:
+        """Emit the held warnings while an exception propagates.
+
+        A filter that turns a warning into an error must not replace that exception,
+        so such an error is suppressed and the caller re-raises the original.
+        """
+        held, self._held = self._held, []
+        for w in held:
+            with contextlib.suppress(Warning):
+                warnings.warn(w.message, stacklevel=3)

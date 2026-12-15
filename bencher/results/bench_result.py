@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import contextlib
 import logging
-import warnings
 from typing import TYPE_CHECKING, Any
 
 from bencher.optional_deps import pn
@@ -14,7 +12,7 @@ from bencher.results.composable_container.composable_container_base import (
 from bencher.results.composable_container.composable_container_panel import (
     ComposableContainerPanel,
 )
-from bencher.results.render_failure import report_render_failure
+from bencher.results.render_failure import HeldRenderFailures
 
 try:
     from bencher.results.rerun_result import RerunResult
@@ -106,43 +104,6 @@ def _callback_name(cb: Callable) -> str:
     func = getattr(cb, "func", cb)
     name = getattr(func, "__name__", None)
     return name if isinstance(name, str) else repr(func)
-
-
-class _HeldRenderFailures:
-    """Report render failures, but hold their warnings until every plot has run.
-
-    A filter that turns the warning into an error (``-W error``) would otherwise
-    raise inside report_render_failure, before it builds the failure pane, and stop
-    the plots after the failed one. Call :meth:`release` after the loop to emit the
-    held warnings, so such a filter still raises, once every plot has had its turn.
-    """
-
-    def __init__(self) -> None:
-        self._held: list[warnings.WarningMessage] = []
-
-    def report(self, what: str, exc: BaseException) -> pn.pane.Markdown:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            pane = report_render_failure(what, exc)
-        self._held.extend(caught)
-        return pane
-
-    def release(self) -> None:
-        """Emit the held warnings, attributed to the caller of the rendering method."""
-        held, self._held = self._held, []
-        for w in held:
-            warnings.warn(w.message, stacklevel=3)
-
-    def release_on_error(self) -> None:
-        """Emit the held warnings while an exception propagates.
-
-        A filter that turns a warning into an error must not replace that exception,
-        so such an error is suppressed and the caller re-raises the original.
-        """
-        held, self._held = self._held, []
-        for w in held:
-            with contextlib.suppress(Warning):
-                warnings.warn(w.message, stacklevel=3)
 
 
 class BenchResult(
@@ -410,7 +371,7 @@ class BenchResult(
         """
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
-            failures = _HeldRenderFailures()
+            failures = HeldRenderFailures()
             for cb in self.bench_cfg.plot_callbacks:
                 try:
                     col.append(cb(self))
@@ -493,7 +454,7 @@ class BenchResult(
         if default_container is None:
             default_container = pn.Column
         row = EmptyContainer(default_container())
-        failures = _HeldRenderFailures()
+        failures = HeldRenderFailures()
         for plugin in get_registry().select(
             data, include=include_names, exclude=exclude_names or None, backend=backend
         ):
@@ -617,14 +578,15 @@ class BenchResult(
                 )
             )
 
+        # Render failures are held, not warned at once: under `-W error` an immediate
+        # warning would stop the plots after a failed one and every report section
+        # below. Released at the end, once the whole report is built.
+        failures = HeldRenderFailures()
+
         # --- Regression report (auto-inserted when regression detection is enabled) ---
-        plot_cols.extend(self._regression_section())
+        plot_cols.extend(self._regression_section(failures))
 
         # --- Extra panels (user-injected) ---
-        # Held, not warned at once: under `-W error` an immediate warning would stop
-        # the panels after a failed one and every report section below. Released at
-        # the end, once the whole report is built.
-        failures = _HeldRenderFailures()
         if extra_panels:
             for ep in extra_panels:
                 try:
@@ -778,7 +740,9 @@ class BenchResult(
             return False
         return include_names is None or PANES_PLUGIN_NAME in include_names
 
-    def _regression_section(self) -> list[pn.viewable.Viewable]:
+    def _regression_section(
+        self, failures: HeldRenderFailures | None = None
+    ) -> list[pn.viewable.Viewable]:
         """Build the regression block as one report section, not loose panes.
 
         The overlays used to be appended straight into the report Column, one
@@ -788,6 +752,10 @@ class BenchResult(
         markdown heading followed by panes laid out with the sweep's
         ``pane_layout``, so this one is too: heading and summary table in one
         pane, then the per-variable overlays beside each other.
+
+        Args:
+            failures: Where a failed overlay's warning is held. The caller releases
+                it. None holds them here and releases them before returning.
 
         Returns:
             list[pn.viewable.Viewable]: Panels to append, empty when regression
@@ -820,10 +788,12 @@ class BenchResult(
             )
         ]
         if plottable:
-            panels.append(self._regression_overlay_panes(plottable))
+            panels.append(self._regression_overlay_panes(plottable, failures))
         return panels
 
-    def _regression_overlay_panes(self, results: list[RegressionResult]) -> pn.viewable.Viewable:
+    def _regression_overlay_panes(
+        self, results: list[RegressionResult], failures: HeldRenderFailures | None = None
+    ) -> pn.viewable.Viewable:
         """Lay out the per-variable regression overlays like any other plot row.
 
         Sized from the sweep's plot_size/plot_width/plot_height so the overlays
@@ -848,13 +818,18 @@ class BenchResult(
             name="Regression",
             compose_method=ComposeType.sequence if use_tabs else ComposeType.right,
         )
+        # Held, so that under `-W error` a failed overlay does not stop the later ones.
+        held = failures if failures is not None else HeldRenderFailures()
         for r in results:
             try:
                 pane = pn.pane.HoloViews(r.render_overlay(**overlay_kwargs), name=r.variable)
             except Exception as exc:  # noqa: BLE001 - a failed overlay shows as a pane
-                pane = report_render_failure(f"Regression overlay for '{r.variable}'", exc)
+                pane = held.report(f"Regression overlay for '{r.variable}'", exc)
             container.append((r.variable, pane) if use_tabs else pane)
-        return container.render()
+        rendered = container.render()
+        if failures is None:
+            held.release()
+        return rendered
 
     def _scalar_aggregate_summary(self) -> pn.pane.Markdown:
         """Render a Markdown table for a fully-aggregated (scalar) result."""

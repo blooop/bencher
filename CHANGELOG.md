@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added a process-wide filter that ignored all `UserWarning`s, so after the first
   optuna plot or `optimize()` every `RenderFailedWarning` was dropped, also under
   `-W error`. The filter now covers only the call that needs it.
+- **Under `-W error`, one failed plot no longer stops the later plots** in three more
+  loops: the regression overlays, the optuna plots of each result in
+  `bn.run(..., optimise=N)`, and the optuna plots of each study. Each loop now holds the
+  `RenderFailedWarning`, finishes, and then emits it, as `plot()` and `to_auto()` do.
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A grid and a points sweep share sample-cache entries.** The per-sample cache key
   is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker

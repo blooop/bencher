@@ -8,16 +8,19 @@ was written *missing plots* while every caller-visible signal still said success
 already know which plot should have been there.
 """
 
+import contextlib
 import functools
 import unittest
 import unittest.mock
 import warnings
 
+import holoviews as hv
 import panel as pn
 import pytest
 
 import bencher as bn
 import bencher.results.bench_result as bench_result_module
+import bencher.results.render_failure as render_failure_module
 from bencher.results.render_failure import RenderFailedWarning, report_render_failure
 
 
@@ -246,6 +249,45 @@ class TestRegressionOverlayFailureIsVisible(unittest.TestCase):
             "expected a visible failure pane naming the failing overlay"
         )
 
+    def test_warning_as_error_still_renders_the_later_overlays(self):
+        # Under `-W error` the warning must still raise, but only after every overlay
+        # has had its turn.
+        later_calls = []
+
+        def _later_overlay(**_kwargs):
+            later_calls.append(1)
+            return hv.Curve([1, 2])
+
+        failing = unittest.mock.Mock(variable="first", render_overlay=_raise_overlay_failure)
+        later = unittest.mock.Mock(variable="second", render_overlay=_later_overlay)
+        with (
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic overlay failure"),
+        ):
+            self.res._regression_overlay_panes([failing, later])
+        assert later_calls == [1], "an overlay after the failed one must still render"
+
+    def test_warning_as_error_still_builds_the_whole_report(self):
+        # Under `-W error` a failed overlay must not stop the report sections below it.
+        with contextlib.ExitStack() as stack:
+            for r in self.res.regression_report.results:
+                stack.enter_context(
+                    unittest.mock.patch.object(r, "render_overlay", _raise_overlay_failure)
+                )
+            post_description = stack.enter_context(
+                unittest.mock.patch.object(
+                    self.res.bench_cfg,
+                    "to_post_description",
+                    wraps=self.res.bench_cfg.to_post_description,
+                )
+            )
+            stack.enter_context(
+                warnings.catch_warnings(action="error", category=RenderFailedWarning)
+            )
+            with pytest.raises(RenderFailedWarning, match="synthetic overlay failure"):
+                self.res.to_auto_plots()
+        post_description.assert_called_once()
+
 
 class _CountingSweep(bn.ParametrizedSweep):
     """Counts its samples, so a test can see that the sweep ran to the end."""
@@ -326,7 +368,7 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
             return pane
 
         with (
-            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
             warnings.catch_warnings(action="error", category=RenderFailedWarning),
             pytest.raises(RenderFailedWarning, match="bad plot callback"),
         ):
@@ -406,7 +448,7 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
             return pane
 
         with (
-            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
             unittest.mock.patch.object(
                 self.res.bench_cfg,
                 "to_post_description",
