@@ -50,6 +50,7 @@ from bencher.regression import (
 from bencher.result_collector import ResultCollector
 from bencher.results.bench_result import BenchResult
 from bencher.results.optimize_result import Aggregation, OptimizeResult
+from bencher.results.render_failure import HeldRenderFailures
 from bencher.results.rerun_timeline import (
     READOUT_SCATTER_ATTR,
     READOUT_SCATTER_DIRECTIONS_ATTR,
@@ -1813,10 +1814,18 @@ class Bench(BenchPlotServer):
         )
 
         if plot and self.results:
-            for res in self.results:
-                # A samples result is a points result: it cannot become a study.
-                if not any(res is o for o in self._optimize_sample_results):
-                    self.report.append_to_result(res, res.to_optuna_plots())
+            # Held, so that under `-W error` a failed result does not stop the later ones.
+            failures = HeldRenderFailures()
+            with failures.active():
+                for res in self.results:
+                    # A samples result is a points result: it cannot become a study.
+                    if any(res is o for o in self._optimize_sample_results):
+                        continue
+                    try:
+                        self.report.append_to_result(res, res.to_optuna_plots())
+                    except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
+                        self.report.append(failures.report("Optuna plot generation", exc))
+            failures.release()
 
         return result
 

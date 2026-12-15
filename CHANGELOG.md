@@ -116,9 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added a process-wide filter that ignored all `UserWarning`s, so after the first
   optuna plot or `optimize()` every `RenderFailedWarning` was dropped, also under
   `-W error`. The filter now covers only the call that needs it.
-- **Under `-W error`, one failed plot no longer stops the later plots** in three more
+- **Under `-W error`, one failed plot no longer stops the later plots** in four more
   loops: the regression overlays, the optuna plots of each result in
-  `bn.run(..., optimise=N)`, and the optuna plots of each study. Each loop now holds the
+  `bn.run(..., optimise=N)` and in `Bench.optimize()`, and the optuna plots of each study. Each loop now holds the
   `RenderFailedWarning`, finishes, and then emits it, as `plot()` and `to_auto()` do.
 - **Under `-W error`, `to_auto_plots` reports every render failure.** A failed
   `extra_panels` entry and a failed plot plugin used to give only the plugin warning,
