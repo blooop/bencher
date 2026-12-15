@@ -577,8 +577,14 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
             warnings.simplefilter("always")
             self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
         msgs = [str(w.message) for w in caught if issubclass(w.category, RenderFailedWarning)]
-        assert any("synthetic extra panel failure" in m for m in msgs)
-        assert any("synthetic plugin failure" in m for m in msgs)
+        # One warning per failure: the panel fails once, and the plugin fails each
+        # time the report renders it. A warning emitted twice, or also at report
+        # time before release, changes these counts.
+        plugin_failures = failing_plugin.render.call_count
+        assert plugin_failures >= 1
+        assert len(msgs) == 1 + plugin_failures, msgs
+        assert sum("synthetic extra panel failure" in m for m in msgs) == 1
+        assert sum("synthetic plugin failure" in m for m in msgs) == plugin_failures
         assert all(w.filename == __file__ for w in caught if w.category is RenderFailedWarning)
 
     def test_failure_pane_and_later_panel_both_show(self):
