@@ -415,6 +415,46 @@ def test_plot_callback_that_calls_to_auto_keeps_its_panes_under_warnings_as_erro
     assert "bad plot callback" in reported
 
 
+def test_plot_callback_that_calls_to_auto_plots_keeps_its_panes_under_warnings_as_errors():
+    bench = bn.Bench("plot_callback_nested_to_auto_plots", _CountingSweep())
+    res = bench.plot_sweep(
+        "cb_nested_plots",
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+    )
+    returned = []
+
+    def _auto_plots_callback(r):
+        panel = r.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        returned.append(panel)
+        return panel
+
+    res.bench_cfg.plot_callbacks = [_auto_plots_callback, _raising_plot_callback]
+    built_panes = []
+
+    def _spy_report(what, exc):
+        pane = report_render_failure(what, exc)
+        built_panes.append(pane.name)
+        return pane
+
+    with (
+        unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning) as raised,
+    ):
+        res.plot()
+    assert built_panes == [
+        "Extra panel '_failing_extra_panel' (failed)",
+        "Plot callback '_raising_plot_callback' (failed)",
+    ]
+    assert len(returned) == 1
+    assert "LATER_EXTRA_PANEL" in _pane_texts(returned[0])
+    reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+    assert "synthetic extra panel failure" in reported
+    assert "bad plot callback" in reported
+
+
 _LATER_AUTO_CALLS: list[int] = []
 
 
