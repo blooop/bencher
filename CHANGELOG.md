@@ -124,7 +124,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extra_panels` entry and a failed plot plugin used to give only the plugin warning,
   and the report stopped there. The nested `to_auto` calls now hold their failures with
   the report's own, so the whole report builds first. Then the first failure raises,
-  and each later one is a note on it. Without `-W error`, every failure warns, and the
+  and each later one is a note on it. The same holds for rendering code that runs
+  inside `plot()` callbacks and inside the optuna step of `bn.run(..., optimise=N)`:
+  a failed plot there no longer costs the other plots of that callback or result. Without `-W error`, every failure warns, and the
   warning points at the caller's line.
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A grid and a points sweep share sample-cache entries.** The per-sample cache key

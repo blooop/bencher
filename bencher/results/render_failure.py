@@ -22,6 +22,8 @@ import contextlib
 import logging
 import traceback
 import warnings
+from collections.abc import Iterator
+from contextvars import ContextVar
 
 from bencher.optional_deps import pn
 
@@ -66,10 +68,24 @@ class HeldRenderFailures:
     raise inside report_render_failure, before it builds the failure pane, and stop
     the plots after the failed one. Call :meth:`release` after the loop to emit the
     held warnings, so such a filter still raises, once every plot has had its turn.
+
+    A loop that calls other rendering code runs it under :meth:`active`. Code below
+    it gets this holder from :func:`enclosing_render_failures` and leaves the release
+    to the loop: a release of its own would raise under ``-W error`` in the middle of
+    the loop, which caught that error as a failed plot.
     """
 
     def __init__(self) -> None:
         self._held: list[warnings.WarningMessage] = []
+
+    @contextlib.contextmanager
+    def active(self) -> Iterator[None]:
+        """Make this the holder that :func:`enclosing_render_failures` returns."""
+        token = _ENCLOSING.set(self)
+        try:
+            yield
+        finally:
+            _ENCLOSING.reset(token)
 
     def report(self, what: str, exc: BaseException) -> pn.pane.Markdown:
         with warnings.catch_warnings(record=True) as caught:
@@ -108,3 +124,11 @@ class HeldRenderFailures:
         for w in held:
             with contextlib.suppress(Warning):
                 warnings.warn(w.message, stacklevel=3)
+
+
+_ENCLOSING: ContextVar[HeldRenderFailures | None] = ContextVar("_ENCLOSING", default=None)
+
+
+def enclosing_render_failures() -> HeldRenderFailures | None:
+    """The holder of an enclosing rendering loop, or None outside of one."""
+    return _ENCLOSING.get()

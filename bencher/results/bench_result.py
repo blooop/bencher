@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from bencher.optional_deps import pn
@@ -13,7 +12,7 @@ from bencher.results.composable_container.composable_container_base import (
 from bencher.results.composable_container.composable_container_panel import (
     ComposableContainerPanel,
 )
-from bencher.results.render_failure import HeldRenderFailures
+from bencher.results.render_failure import HeldRenderFailures, enclosing_render_failures
 
 try:
     from bencher.results.rerun_result import RerunResult
@@ -83,14 +82,6 @@ logger = logging.getLogger(__name__)
 # renders the pane group on its own and has to tell "nothing to show" apart from a
 # real pane -- matching the sentence as a literal in two places would rot.
 NO_PLOTTERS_MESSAGE = "No Plotters are able to represent these results"
-
-# The holder of the to_auto_plots call that is building a report, if any. A nested
-# to_auto holds its failures there instead of releasing them itself: under
-# `-W error` its own release raised and cut the report short, and the failures that
-# to_auto_plots held before it were lost.
-_REPORT_FAILURES: ContextVar[HeldRenderFailures | None] = ContextVar(
-    "_REPORT_FAILURES", default=None
-)
 
 
 def _says_nothing_to_show(panes: pn.layout.ListPanel) -> bool:
@@ -381,11 +372,12 @@ class BenchResult(
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
             failures = HeldRenderFailures()
-            for cb in self.bench_cfg.plot_callbacks:
-                try:
-                    col.append(cb(self))
-                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                    col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
+            with failures.active():
+                for cb in self.bench_cfg.plot_callbacks:
+                    try:
+                        col.append(cb(self))
+                    except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                        col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
             failures.release()
             return col
         return None
@@ -463,8 +455,10 @@ class BenchResult(
         if default_container is None:
             default_container = pn.Column
         row = EmptyContainer(default_container())
-        report_failures = _REPORT_FAILURES.get()
-        failures = report_failures if report_failures is not None else HeldRenderFailures()
+        # Inside to_auto_plots (or another rendering loop) the failures go to its
+        # holder, and it releases them once the whole report is built.
+        enclosing = enclosing_render_failures()
+        failures = enclosing if enclosing is not None else HeldRenderFailures()
         for plugin in get_registry().select(
             data, include=include_names, exclude=exclude_names or None, backend=backend
         ):
@@ -479,7 +473,7 @@ class BenchResult(
                 row.append(failures.report(f"Plot callback '{_callback_name(plot_callback)}'", exc))
 
         self.plt_cnt_cfg.print_debug = True
-        if report_failures is None:
+        if enclosing is None:
             failures.release()
         if len(row.pane) == 0:
             row.append(pn.pane.Markdown(NO_PLOTTERS_MESSAGE))
@@ -591,17 +585,19 @@ class BenchResult(
 
         # Render failures are held, not warned at once: under `-W error` an immediate
         # warning would stop the plots after a failed one and every report section
-        # below. Released at the end, once the whole report is built.
-        failures = HeldRenderFailures()
-        report_failures_token = _REPORT_FAILURES.set(failures)
+        # below. Released at the end, once the whole report is built; inside an
+        # enclosing rendering loop (a plot callback), that loop releases them.
+        enclosing = enclosing_render_failures()
+        failures = enclosing if enclosing is not None else HeldRenderFailures()
         try:
-            self._build_report(plot_cols, failures, extra_panels, kwargs)
+            with failures.active():
+                self._build_report(plot_cols, failures, extra_panels, kwargs)
         except BaseException:
-            failures.release_on_error()
+            if enclosing is None:
+                failures.release_on_error()
             raise
-        finally:
-            _REPORT_FAILURES.reset(report_failures_token)
-        failures.release()
+        if enclosing is None:
+            failures.release()
         return plot_cols
 
     def _build_report(

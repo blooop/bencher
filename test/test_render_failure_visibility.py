@@ -377,6 +377,44 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
         assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
 
 
+def _auto_callback(res):
+    return res.to_auto(plot_list=[_failing_plot])
+
+
+def test_plot_callback_that_calls_to_auto_keeps_its_panes_under_warnings_as_errors():
+    # The failure inside the callback's to_auto goes to plot()'s holder. A release of
+    # its own raised there, and plot() then replaced the callback's panes with one
+    # failure pane.
+    bench = bn.Bench("plot_callback_nested_to_auto", _CountingSweep())
+    res = bench.plot_sweep(
+        "cb_nested",
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+    )
+    res.bench_cfg.plot_callbacks = [_auto_callback, _raising_plot_callback]
+    built_panes = []
+
+    def _spy_report(what, exc):
+        pane = report_render_failure(what, exc)
+        built_panes.append(pane.name)
+        return pane
+
+    with (
+        unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning) as raised,
+    ):
+        res.plot()
+    assert built_panes == [
+        "Plot callback '_failing_plot' (failed)",
+        "Plot callback '_raising_plot_callback' (failed)",
+    ]
+    reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+    assert "synthetic plot failure" in reported
+    assert "bad plot callback" in reported
+
+
 _LATER_AUTO_CALLS: list[int] = []
 
 

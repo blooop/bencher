@@ -238,11 +238,12 @@ def run(
             elif bench.results:
                 # Held, so that under `-W error` a failed result does not stop the later ones.
                 failures = HeldRenderFailures()
-                for res in bench.results:
-                    try:
-                        bench.report.append_to_result(res, res.to_optuna_plots())
-                    except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
-                        bench.report.append(failures.report("Optuna plot generation", exc))
+                with failures.active():
+                    for res in bench.results:
+                        try:
+                            bench.report.append_to_result(res, res.to_optuna_plots())
+                        except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
+                            bench.report.append(failures.report("Optuna plot generation", exc))
                 failures.release()
             return bench
 
