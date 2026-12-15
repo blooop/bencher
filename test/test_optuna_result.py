@@ -1,6 +1,7 @@
 """Tests for bencher/results/optuna_result.py"""
 
 import unittest
+import warnings
 
 import numpy as np
 import optuna
@@ -358,3 +359,25 @@ class TestOptunaReportRouting(unittest.TestCase):
             assert len(bench.report.pane[i].objects) > items_before[i], (
                 f"Tab {i} should have optuna content after optimize(plot=True)"
             )
+
+
+
+def test_building_a_study_does_not_silence_later_user_warnings():
+    """A study build must not leave a process-wide filter that drops every UserWarning.
+
+    RenderFailedWarning is a UserWarning, so such a filter hid every later render
+    failure, also under `-W error`.
+    """
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=1))
+    res = bench.plot_sweep(
+        "test_optuna_study_filters",
+        input_vars=[BenchableObject.param.float1],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=1),
+        plot_callbacks=False,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res.bench_result_to_study(include_meta=True)
+        warnings.warn("a later user warning", UserWarning, stacklevel=1)
+    assert any("a later user warning" in str(w.message) for w in caught)

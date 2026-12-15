@@ -362,11 +362,12 @@ class OptunaResult(BenchResultBase):
         import warnings
 
         # /usr/local/lib/python3.10/dist-packages/optuna/samplers/_grid.py:224: UserWarning: over_time contains a value with the type of <class 'pandas._libs.tslibs.timestamps.Timestamp'>, which is not supported by `GridSampler`. Please make sure a value is `str`, `int`, `float`, `bool` or `None` for persistent storage.
-
-        # this is not disabling the warning
-        warnings.filterwarnings(action="ignore", category=UserWarning)
         # remove optuna gridsearch warning as we are not using their gridsearch because it has the most inexplicably terrible performance I have ever seen in my life. How can a for loop of 400 iterations start out with 100ms per loop and increase to greater than a 1000ms after 250ish iterations!?!?!??!!??!
-        study.add_trials(trials)
+        # Ignored only inside this block: a process-wide filter dropped every later
+        # UserWarning, RenderFailedWarning included, also under `-W error`.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            study.add_trials(trials)
         return study
 
     def get_best_trial_params(self, canonical: bool = False) -> dict[str, Any] | tuple:

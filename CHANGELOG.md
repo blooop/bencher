@@ -112,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Bench.close()` closes the result-collector caches when the sample-cache close
   raises.** Before, the error left both collector caches open. Now every cache closes,
   and the first error propagates, with a later error as a note on it.
+- **An optuna study no longer silences every later `UserWarning`.** Building a study
+  added a process-wide filter that ignored all `UserWarning`s, so after the first
+  optuna plot or `optimize()` every `RenderFailedWarning` was dropped, also under
+  `-W error`. The filter now covers only the call that needs it.
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A grid and a points sweep share sample-cache entries.** The per-sample cache key
   is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
