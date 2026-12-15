@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 from bencher.optional_deps import pn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ class HeldRenderFailures:
         self._held: list[warnings.WarningMessage] = []
 
     @contextlib.contextmanager
-    def active(self) -> Iterator[None]:
+    def active(self) -> Generator[None]:
         """Make this the holder that :func:`enclosing_render_failures` returns."""
         token = _ENCLOSING.set(self)
         try:
