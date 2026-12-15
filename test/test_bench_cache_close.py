@@ -169,8 +169,6 @@ def test_failed_sweep_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
 
 def test_sample_cache_closes_when_a_collector_cache_close_raises(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    # Collect connections that earlier tests left open, so only this test's count.
-    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = FlakySweep().to_bench(bn.BenchRunCfg(cache_samples=True, auto_plot=False))
@@ -309,9 +307,6 @@ class NoDirection(bn.ParametrizedSweep):
 def test_failed_optimize_closes_the_sample_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False)
-    # Collect connections that tests in other files leave open, so only this
-    # test's connections count.
-    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         bench = FlakyObjective().to_bench(run_cfg)
