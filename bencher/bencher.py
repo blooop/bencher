@@ -357,8 +357,19 @@ class Bench(BenchPlotServer):
         self.plot = True
 
     def close(self) -> None:
-        """Close sample and collector caches so on-disk resources are released."""
-        self._executor.close_cache()
+        """Close sample and collector caches so on-disk resources are released.
+
+        Every cache closes even when an earlier close raises. The first error then
+        propagates; a later one is attached to it as a note, so it is not lost.
+        """
+        try:
+            self._executor.close_cache()
+        except BaseException as first:
+            try:
+                self._collector.close_caches()
+            except Exception as second:  # noqa: BLE001 - kept as a note on the first error
+                first.add_note(f"Closing the result-collector caches also failed: {second!r}")
+            raise
         self._collector.close_caches()
 
     @property

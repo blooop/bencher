@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   many samples it keeps out. `bench_results_to_optuna_trials` keeps its signature.
 
 ### Fixed
+- **`Bench.close()` closes the result-collector caches when the sample-cache close
+  raises.** Before, the error left both collector caches open. Now every cache closes,
+  and the first error propagates, with a later error as a note on it.
 - `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
 - **A grid and a points sweep share sample-cache entries.** The per-sample cache key
   is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
