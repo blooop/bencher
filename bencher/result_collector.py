@@ -124,6 +124,42 @@ def _null_old_entries(dataset: xr.Dataset, rv: param.Parameter, var_limit: int |
     return files_to_delete
 
 
+def _media_files_dropped_by_trim(
+    merged: xr.Dataset, kept: xr.Dataset, result_vars: list | None
+) -> list[str]:
+    """The media files the run-level trim drops, and no kept event still names.
+
+    ``merged`` is the history before the trim and ``kept`` the history after it.
+    Only media result vars name files that belong to one event, so only those
+    are collected. A file that a kept cell names stays, whichever var names it.
+    """
+    if not result_vars:
+        return []
+    n_dropped = merged.sizes["over_time"] - kept.sizes["over_time"]
+    dropped = merged.isel(over_time=slice(0, n_dropped))
+    still_named: set = set()
+    for var in kept.data_vars.values():
+        values = np.asarray(var.values)
+        if values.dtype.kind in ("O", "U"):
+            still_named.update(v for v in values.flat if isinstance(v, str))
+    files: list[str] = []
+    for rv in result_vars:
+        if not isinstance(rv, _MEDIA_RESULT_TYPES):
+            continue
+        for vname in rv.index_names() if isinstance(rv, ResultVec) else [rv.name]:
+            if vname not in dropped:
+                continue
+            for val in np.asarray(dropped[vname].values).flat:
+                if (
+                    isinstance(val, str)
+                    and val not in still_named
+                    and val not in files
+                    and Path(val).is_file()
+                ):
+                    files.append(val)
+    return files
+
+
 def set_xarray_multidim(
     data_array: xr.DataArray, index_tuple: tuple[int, ...], value: Any
 ) -> xr.DataArray:
@@ -888,12 +924,16 @@ class ResultCollector:
             and "over_time" in merged.dims
             and merged.sizes["over_time"] > max_time_events
         ):
-            merged = merged.isel(over_time=slice(-max_time_events, None))
+            kept = merged.isel(over_time=slice(-max_time_events, None))
+            # The dropped events' media files go too, after the cache write below.
+            pending_deletes = _media_files_dropped_by_trim(merged, kept, result_vars)
+            merged = kept
+        else:
+            pending_deletes = []
 
         # Per-variable max_time_events: null out older entries for variables
         # with a per-variable limit smaller than the dataset's over_time size.
         # File deletion is deferred until after the cache write succeeds.
-        pending_deletes = []
         if result_vars and "over_time" in merged.dims:
             for rv in result_vars:
                 var_limit = getattr(rv, "max_time_events", None)
