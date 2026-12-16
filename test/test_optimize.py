@@ -1284,3 +1284,38 @@ class TestOptimizeResultSamples:
         tab = bench.report._tab_for_result(opt.result)
         assert tab is not None
         assert not any("Optuna study creation failed" in t for t in _pane_texts(bench.report.pane))
+
+
+def test_optimize_plots_every_result_when_render_warnings_are_errors(monkeypatch):
+    """Under `-W error` a failed optuna plot still raises, but only after every result's turn."""
+    import warnings
+
+    import optuna.visualization
+
+    from bencher.results.bench_result import BenchResult
+    from bencher.results.render_failure import RenderFailedWarning
+
+    def _failing_history(*_args, **_kwargs):
+        raise ValueError("synthetic history failure")
+
+    calls = []
+    real_optuna_plots = BenchResult.to_optuna_plots
+
+    def _spy(self, *args, **kwargs):
+        calls.append(self)
+        return real_optuna_plots(self, *args, **kwargs)
+
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    monkeypatch.setattr(BenchResult, "to_optuna_plots", _spy)
+
+    bench = Sphere().to_bench(bn.BenchRunCfg(cache_samples=False))
+    bench.plot_sweep("first", input_vars=["x"])
+    bench.plot_sweep("second", input_vars=["x"])
+    sweeps = list(bench.results)
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="synthetic history failure"),
+    ):
+        bench.optimize(n_trials=2)
+    assert len(sweeps) == 2
+    assert calls == sweeps, "every result must still get its optuna plots"

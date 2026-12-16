@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from bencher.bench_cfg import BenchRunCfg, ShowMode, normalize_show
 from bencher.launch_env import show_disabled_by_env
 from bencher.optional_deps import PLOTTING_INSTALLED
-from bencher.results.render_failure import report_render_failure
+from bencher.results.render_failure import held_render_failures
 from bencher.utils import UNSET
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 
@@ -236,11 +236,13 @@ def run(
                     )
                 )
             elif bench.results:
-                for res in bench.results:
-                    try:
-                        bench.report.append_to_result(res, res.to_optuna_plots())
-                    except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
-                        bench.report.append(report_render_failure("Optuna plot generation", exc))
+                # Held, so that under `-W error` a failed result does not stop the later ones.
+                with held_render_failures() as failures:
+                    for res in bench.results:
+                        try:
+                            bench.report.append_to_result(res, res.to_optuna_plots())
+                        except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
+                            bench.report.append(failures.report("Optuna plot generation", exc))
             return bench
 
         _with_optimise.__name__ = getattr(_original_target, "__name__", "optimised")

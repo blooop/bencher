@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import contextlib
 import logging
-import warnings
 from typing import TYPE_CHECKING, Any
 
 from bencher.optional_deps import pn
@@ -14,7 +12,7 @@ from bencher.results.composable_container.composable_container_base import (
 from bencher.results.composable_container.composable_container_panel import (
     ComposableContainerPanel,
 )
-from bencher.results.render_failure import report_render_failure
+from bencher.results.render_failure import HeldRenderFailures, held_render_failures
 
 try:
     from bencher.results.rerun_result import RerunResult
@@ -106,43 +104,6 @@ def _callback_name(cb: Callable) -> str:
     func = getattr(cb, "func", cb)
     name = getattr(func, "__name__", None)
     return name if isinstance(name, str) else repr(func)
-
-
-class _HeldRenderFailures:
-    """Report render failures, but hold their warnings until every plot has run.
-
-    A filter that turns the warning into an error (``-W error``) would otherwise
-    raise inside report_render_failure, before it builds the failure pane, and stop
-    the plots after the failed one. Call :meth:`release` after the loop to emit the
-    held warnings, so such a filter still raises, once every plot has had its turn.
-    """
-
-    def __init__(self) -> None:
-        self._held: list[warnings.WarningMessage] = []
-
-    def report(self, what: str, exc: BaseException) -> pn.pane.Markdown:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            pane = report_render_failure(what, exc)
-        self._held.extend(caught)
-        return pane
-
-    def release(self) -> None:
-        """Emit the held warnings, attributed to the caller of the rendering method."""
-        held, self._held = self._held, []
-        for w in held:
-            warnings.warn(w.message, stacklevel=3)
-
-    def release_on_error(self) -> None:
-        """Emit the held warnings while an exception propagates.
-
-        A filter that turns a warning into an error must not replace that exception,
-        so such an error is suppressed and the caller re-raises the original.
-        """
-        held, self._held = self._held, []
-        for w in held:
-            with contextlib.suppress(Warning):
-                warnings.warn(w.message, stacklevel=3)
 
 
 class BenchResult(
@@ -410,13 +371,12 @@ class BenchResult(
         """
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
-            failures = _HeldRenderFailures()
-            for cb in self.bench_cfg.plot_callbacks:
-                try:
-                    col.append(cb(self))
-                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                    col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
-            failures.release()
+            with held_render_failures() as failures:
+                for cb in self.bench_cfg.plot_callbacks:
+                    try:
+                        col.append(cb(self))
+                    except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                        col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
             return col
         return None
 
@@ -493,22 +453,25 @@ class BenchResult(
         if default_container is None:
             default_container = pn.Column
         row = EmptyContainer(default_container())
-        failures = _HeldRenderFailures()
-        for plugin in get_registry().select(
-            data, include=include_names, exclude=exclude_names or None, backend=backend
-        ):
-            try:
-                row.append(plugin.render(data))
-            except Exception as exc:  # noqa: BLE001 - a failed plugin shows as a pane
-                row.append(failures.report(f"Plot plugin '{plugin.name}'", exc))
-        for plot_callback in extra_callbacks:
-            try:
-                row.append(plot_callback(self, override=override, **kwargs))
-            except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                row.append(failures.report(f"Plot callback '{_callback_name(plot_callback)}'", exc))
+        # Inside to_auto_plots (or another rendering loop) the failures go to its
+        # holder, and it releases them once the whole report is built.
+        with held_render_failures() as failures:
+            for plugin in get_registry().select(
+                data, include=include_names, exclude=exclude_names or None, backend=backend
+            ):
+                try:
+                    row.append(plugin.render(data))
+                except Exception as exc:  # noqa: BLE001 - a failed plugin shows as a pane
+                    row.append(failures.report(f"Plot plugin '{plugin.name}'", exc))
+            for plot_callback in extra_callbacks:
+                try:
+                    row.append(plot_callback(self, override=override, **kwargs))
+                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                    row.append(
+                        failures.report(f"Plot callback '{_callback_name(plot_callback)}'", exc)
+                    )
 
-        self.plt_cnt_cfg.print_debug = True
-        failures.release()
+            self.plt_cnt_cfg.print_debug = True
         if len(row.pane) == 0:
             row.append(pn.pane.Markdown(NO_PLOTTERS_MESSAGE))
         return row.pane
@@ -617,14 +580,27 @@ class BenchResult(
                 )
             )
 
+        # Render failures are held, not warned at once: under `-W error` an immediate
+        # warning would stop the plots after a failed one and every report section
+        # below. Released at the end, once the whole report is built; inside an
+        # enclosing rendering loop (a plot callback), that loop releases them.
+        with held_render_failures() as failures:
+            self._build_report(plot_cols, failures, extra_panels, kwargs)
+        return plot_cols
+
+    def _build_report(
+        self,
+        plot_cols: pn.Column,
+        failures: HeldRenderFailures,
+        extra_panels: Sequence[Callable[[BenchResult], pn.viewable.Viewable] | pn.viewable.Viewable]
+        | None,
+        kwargs: dict[str, Any],
+    ) -> None:
+        """Append the report sections after the summary to *plot_cols*, holding failures."""
         # --- Regression report (auto-inserted when regression detection is enabled) ---
-        plot_cols.extend(self._regression_section())
+        plot_cols.extend(self._regression_section(failures))
 
         # --- Extra panels (user-injected) ---
-        # Held, not warned at once: under `-W error` an immediate warning would stop
-        # the panels after a failed one and every report section below. Released at
-        # the end, once the whole report is built.
-        failures = _HeldRenderFailures()
         if extra_panels:
             for ep in extra_panels:
                 try:
@@ -639,94 +615,88 @@ class BenchResult(
                 except Exception as exc:  # noqa: BLE001 - a failed panel shows as a pane
                     plot_cols.append(failures.report(f"Extra panel '{_callback_name(ep)}'", exc))
 
-        try:
-            # --- The sample itself: rerun viewer, images, videos ---
-            # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
-            # to_auto: both of those sections are derived from the samples, so on a sweep
-            # whose subject is a per-sample recording they cannot be the first thing the
-            # reader meets. Plugin priority cannot reach this -- it orders one to_auto call,
-            # and this is section composition a level up. Below the regression report and
-            # extra_panels on purpose: regression is a warning, extra_panels is the caller's
-            # own injection, and both outrank a default layout.
-            pane_group = self._pane_group_section(kwargs)
-            plot_cols.extend(pane_group)
+        # --- The sample itself: rerun viewer, images, videos ---
+        # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
+        # to_auto: both of those sections are derived from the samples, so on a sweep
+        # whose subject is a per-sample recording they cannot be the first thing the
+        # reader meets. Plugin priority cannot reach this -- it orders one to_auto call,
+        # and this is section composition a level up. Below the regression report and
+        # extra_panels on purpose: regression is a warning, extra_panels is the caller's
+        # own injection, and both outrank a default layout.
+        pane_group = self._pane_group_section(kwargs)
+        plot_cols.extend(pane_group)
 
-            # --- Dimension aggregation (orthogonal to over_time) ---
-            # numeric_only excludes the pane group, so the aggregate call needs no change
-            # to avoid drawing the viewer a second time here.
-            if self.bench_cfg.agg_over_dims and self.bench_cfg.show_aggregate_plots:
-                dims = ", ".join(self.bench_cfg.agg_over_dims)
-                all_input_names = {iv.name for iv in self.bench_cfg.input_vars}
-                agg_set = set(self.bench_cfg.agg_over_dims)
-                fully_aggregated = all_input_names <= agg_set
-                if fully_aggregated and not self.bench_cfg.over_time:
-                    # All input dims collapsed, no over_time: scalar summary table.
-                    plot_cols.append(
-                        pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
+        # --- Dimension aggregation (orthogonal to over_time) ---
+        # numeric_only excludes the pane group, so the aggregate call needs no change
+        # to avoid drawing the viewer a second time here.
+        if self.bench_cfg.agg_over_dims and self.bench_cfg.show_aggregate_plots:
+            dims = ", ".join(self.bench_cfg.agg_over_dims)
+            all_input_names = {iv.name for iv in self.bench_cfg.input_vars}
+            agg_set = set(self.bench_cfg.agg_over_dims)
+            fully_aggregated = all_input_names <= agg_set
+            if fully_aggregated and not self.bench_cfg.over_time:
+                # All input dims collapsed, no over_time: scalar summary table.
+                plot_cols.append(
+                    pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
+                )
+                plot_cols.append(self._scalar_aggregate_summary())
+            else:
+                # Partial aggregation (or full with over_time): let to_auto pick
+                # the right plotter for the remaining dims.
+                plot_cols.append(
+                    pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
+                )
+                agg_kwargs = {
+                    k: v for k, v in kwargs.items() if k not in ("agg_over_dims", "agg_fn")
+                }
+                plot_cols.append(
+                    self.to_auto(
+                        numeric_only=True,
+                        agg_over_dims=self.bench_cfg.agg_over_dims,
+                        agg_fn=self.bench_cfg.agg_fn,
+                        **agg_kwargs,
                     )
-                    plot_cols.append(self._scalar_aggregate_summary())
-                else:
-                    # Partial aggregation (or full with over_time): let to_auto pick
-                    # the right plotter for the remaining dims.
-                    plot_cols.append(
-                        pn.pane.Markdown(f"### Aggregated View\nAggregated over: **{dims}**")
-                    )
-                    agg_kwargs = {
-                        k: v for k, v in kwargs.items() if k not in ("agg_over_dims", "agg_fn")
-                    }
-                    plot_cols.append(
-                        self.to_auto(
-                            numeric_only=True,
-                            agg_over_dims=self.bench_cfg.agg_over_dims,
-                            agg_fn=self.bench_cfg.agg_fn,
-                            **agg_kwargs,
-                        )
-                    )
+                )
 
-            # --- Over-time band plot (orthogonal to dimension aggregation) ---
-            if (
-                self.bench_cfg.over_time
-                and "over_time" in self.ds.dims
-                and self.ds.sizes["over_time"] > 1
-                and self.bench_cfg.input_vars
-            ):
-                input_names = [iv.name for iv in self.bench_cfg.input_vars]
-                # Every band can be suppressed (a regression overlay above already
-                # shows that variable's history), and appending the heading first
-                # left it stranded over nothing. Build the bands, then decide.
-                bands = self.to(BandResult, aggregate=input_names)
-                if bands is not None:
-                    plot_cols.append(
-                        pn.pane.Markdown(
-                            "### Over Time\nPercentile bands across all input dimensions over time"
-                        )
+        # --- Over-time band plot (orthogonal to dimension aggregation) ---
+        if (
+            self.bench_cfg.over_time
+            and "over_time" in self.ds.dims
+            and self.ds.sizes["over_time"] > 1
+            and self.bench_cfg.input_vars
+        ):
+            input_names = [iv.name for iv in self.bench_cfg.input_vars]
+            # Every band can be suppressed (a regression overlay above already
+            # shows that variable's history), and appending the heading first
+            # left it stranded over nothing. Build the bands, then decide.
+            bands = self.to(BandResult, aggregate=input_names)
+            if bands is not None:
+                plot_cols.append(
+                    pn.pane.Markdown(
+                        "### Over Time\nPercentile bands across all input dimensions over time"
                     )
-                    plot_cols.append(bands)
+                )
+                plot_cols.append(bands)
 
-            kwargs.setdefault("pane_layout", self.bench_cfg.pane_layout)
-            # The configured backend is a *preference*, so it belongs in selection rather
-            # than in a separate callback list: chart types the backend implements render
-            # through it, the rest keep their best other implementation. Without this,
-            # `backend="rerun"` only took effect on sweeps that had no plot callbacks of
-            # their own, which made it look like a different report rather than a swap.
-            kwargs.setdefault("backend", self.bench_cfg.backend)
-            # The pane group has its own section above, so the grid is charts only. Merged
-            # with whatever the caller asked to remove rather than replacing it.
-            remove_plots = [*(listify(kwargs.get("remove_plots")) or [])]
-            if PANES_PLUGIN_NAME not in remove_plots:
-                remove_plots.append(PANES_PLUGIN_NAME)
-            kwargs["remove_plots"] = remove_plots
-            grid = self.to_auto(**kwargs)
-            # "No Plotters" still belongs on a sweep nothing can draw, but not when the one
-            # thing that drew is the pane group already shown above.
-            if not (pane_group and _says_nothing_to_show(grid)):
-                plot_cols.append(grid)
-            plot_cols.append(self.bench_cfg.to_post_description())
-        except BaseException:
-            failures.release_on_error()
-            raise
-        failures.release()
-        return plot_cols
+        kwargs.setdefault("pane_layout", self.bench_cfg.pane_layout)
+        # The configured backend is a *preference*, so it belongs in selection rather
+        # than in a separate callback list: chart types the backend implements render
+        # through it, the rest keep their best other implementation. Without this,
+        # `backend="rerun"` only took effect on sweeps that had no plot callbacks of
+        # their own, which made it look like a different report rather than a swap.
+        kwargs.setdefault("backend", self.bench_cfg.backend)
+        # The pane group has its own section above, so the grid is charts only. Merged
+        # with whatever the caller asked to remove rather than replacing it.
+        remove_plots = [*(listify(kwargs.get("remove_plots")) or [])]
+        if PANES_PLUGIN_NAME not in remove_plots:
+            remove_plots.append(PANES_PLUGIN_NAME)
+        kwargs["remove_plots"] = remove_plots
+        grid = self.to_auto(**kwargs)
+        # "No Plotters" still belongs on a sweep nothing can draw, but not when the one
+        # thing that drew is the pane group already shown above.
+        if not (pane_group and _says_nothing_to_show(grid)):
+            plot_cols.append(grid)
+        plot_cols.append(self.bench_cfg.to_post_description())
 
     def _pane_group_section(self, kwargs: dict[str, Any]) -> list[pn.viewable.Viewable]:
         """The pane group rendered as its own report section, or nothing.
@@ -778,7 +748,7 @@ class BenchResult(
             return False
         return include_names is None or PANES_PLUGIN_NAME in include_names
 
-    def _regression_section(self) -> list[pn.viewable.Viewable]:
+    def _regression_section(self, failures: HeldRenderFailures) -> list[pn.viewable.Viewable]:
         """Build the regression block as one report section, not loose panes.
 
         The overlays used to be appended straight into the report Column, one
@@ -788,6 +758,10 @@ class BenchResult(
         markdown heading followed by panes laid out with the sweep's
         ``pane_layout``, so this one is too: heading and summary table in one
         pane, then the per-variable overlays beside each other.
+
+        Args:
+            failures: Where a failed overlay's warning is held. The caller releases
+                it.
 
         Returns:
             list[pn.viewable.Viewable]: Panels to append, empty when regression
@@ -820,10 +794,12 @@ class BenchResult(
             )
         ]
         if plottable:
-            panels.append(self._regression_overlay_panes(plottable))
+            panels.append(self._regression_overlay_panes(plottable, failures))
         return panels
 
-    def _regression_overlay_panes(self, results: list[RegressionResult]) -> pn.viewable.Viewable:
+    def _regression_overlay_panes(
+        self, results: list[RegressionResult], failures: HeldRenderFailures
+    ) -> pn.viewable.Viewable:
         """Lay out the per-variable regression overlays like any other plot row.
 
         Sized from the sweep's plot_size/plot_width/plot_height so the overlays
@@ -848,11 +824,12 @@ class BenchResult(
             name="Regression",
             compose_method=ComposeType.sequence if use_tabs else ComposeType.right,
         )
+        # Held, so that under `-W error` a failed overlay does not stop the later ones.
         for r in results:
             try:
                 pane = pn.pane.HoloViews(r.render_overlay(**overlay_kwargs), name=r.variable)
             except Exception as exc:  # noqa: BLE001 - a failed overlay shows as a pane
-                pane = report_render_failure(f"Regression overlay for '{r.variable}'", exc)
+                pane = failures.report(f"Regression overlay for '{r.variable}'", exc)
             container.append((r.variable, pane) if use_tabs else pane)
         return container.render()
 

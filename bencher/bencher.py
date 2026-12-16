@@ -50,6 +50,7 @@ from bencher.regression import (
 from bencher.result_collector import ResultCollector
 from bencher.results.bench_result import BenchResult
 from bencher.results.optimize_result import Aggregation, OptimizeResult
+from bencher.results.render_failure import held_render_failures
 from bencher.results.rerun_timeline import (
     READOUT_SCATTER_ATTR,
     READOUT_SCATTER_DIRECTIONS_ATTR,
@@ -357,8 +358,19 @@ class Bench(BenchPlotServer):
         self.plot = True
 
     def close(self) -> None:
-        """Close sample and collector caches so on-disk resources are released."""
-        self._executor.close_cache()
+        """Close sample and collector caches so on-disk resources are released.
+
+        Every cache closes even when an earlier close raises. The first error then
+        propagates; a later one is attached to it as a note, so it is not lost.
+        """
+        try:
+            self._executor.close_cache()
+        except BaseException as first:
+            try:
+                self._collector.close_caches()
+            except Exception as second:  # noqa: BLE001 - kept as a note on the first error
+                first.add_note(f"Closing the result-collector caches also failed: {second!r}")
+            raise
         self._collector.close_caches()
 
     @property
@@ -1802,10 +1814,16 @@ class Bench(BenchPlotServer):
         )
 
         if plot and self.results:
-            for res in self.results:
-                # A samples result is a points result: it cannot become a study.
-                if not any(res is o for o in self._optimize_sample_results):
-                    self.report.append_to_result(res, res.to_optuna_plots())
+            # Held, so that under `-W error` a failed result does not stop the later ones.
+            with held_render_failures() as failures:
+                for res in self.results:
+                    # A samples result is a points result: it cannot become a study.
+                    if any(res is o for o in self._optimize_sample_results):
+                        continue
+                    try:
+                        self.report.append_to_result(res, res.to_optuna_plots())
+                    except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
+                        self.report.append(failures.report("Optuna plot generation", exc))
 
         return result
 

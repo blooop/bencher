@@ -8,17 +8,24 @@ was written *missing plots* while every caller-visible signal still said success
 already know which plot should have been there.
 """
 
+import contextlib
 import functools
 import unittest
 import unittest.mock
 import warnings
 
+import holoviews as hv
 import panel as pn
 import pytest
 
 import bencher as bn
 import bencher.results.bench_result as bench_result_module
-from bencher.results.render_failure import RenderFailedWarning, report_render_failure
+import bencher.results.render_failure as render_failure_module
+from bencher.results.render_failure import (
+    RenderFailedWarning,
+    held_render_failures,
+    report_render_failure,
+)
 
 
 def _failing_plot(_res, **_kwargs):
@@ -246,6 +253,46 @@ class TestRegressionOverlayFailureIsVisible(unittest.TestCase):
             "expected a visible failure pane naming the failing overlay"
         )
 
+    def test_warning_as_error_still_renders_the_later_overlays(self):
+        # Under `-W error` the warning must still raise, but only after every overlay
+        # has had its turn.
+        later_calls = []
+
+        def _later_overlay(**_kwargs):
+            later_calls.append(1)
+            return hv.Curve([1, 2])
+
+        failing = unittest.mock.Mock(variable="first", render_overlay=_raise_overlay_failure)
+        later = unittest.mock.Mock(variable="second", render_overlay=_later_overlay)
+        with (
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning, match="synthetic overlay failure"),
+            held_render_failures() as failures,
+        ):
+            self.res._regression_overlay_panes([failing, later], failures)
+        assert later_calls == [1], "an overlay after the failed one must still render"
+
+    def test_warning_as_error_still_builds_the_whole_report(self):
+        # Under `-W error` a failed overlay must not stop the report sections below it.
+        with contextlib.ExitStack() as stack:
+            for r in self.res.regression_report.results:
+                stack.enter_context(
+                    unittest.mock.patch.object(r, "render_overlay", _raise_overlay_failure)
+                )
+            post_description = stack.enter_context(
+                unittest.mock.patch.object(
+                    self.res.bench_cfg,
+                    "to_post_description",
+                    wraps=self.res.bench_cfg.to_post_description,
+                )
+            )
+            stack.enter_context(
+                warnings.catch_warnings(action="error", category=RenderFailedWarning)
+            )
+            with pytest.raises(RenderFailedWarning, match="synthetic overlay failure"):
+                self.res.to_auto_plots()
+        post_description.assert_called_once()
+
 
 class _CountingSweep(bn.ParametrizedSweep):
     """Counts its samples, so a test can see that the sweep ran to the end."""
@@ -326,13 +373,127 @@ class TestPlotCallbackFailureIsVisible(unittest.TestCase):
             return pane
 
         with (
-            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
             warnings.catch_warnings(action="error", category=RenderFailedWarning),
             pytest.raises(RenderFailedWarning, match="bad plot callback"),
         ):
             res.plot()
         assert _LATER_CALLS == [1], "a callback after the failed one must still run"
         assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
+
+
+def _auto_callback(res):
+    return res.to_auto(plot_list=[_failing_plot])
+
+
+def test_plot_callback_that_calls_to_auto_keeps_its_panes_under_warnings_as_errors():
+    # The failure inside the callback's to_auto goes to plot()'s holder. A release of
+    # its own raised there, and plot() then replaced the callback's panes with one
+    # failure pane.
+    bench = bn.Bench("plot_callback_nested_to_auto", _CountingSweep())
+    res = bench.plot_sweep(
+        "cb_nested",
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+    )
+    res.bench_cfg.plot_callbacks = [_auto_callback, _raising_plot_callback]
+    built_panes = []
+
+    def _spy_report(what, exc):
+        pane = report_render_failure(what, exc)
+        built_panes.append(pane.name)
+        return pane
+
+    with (
+        unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning) as raised,
+    ):
+        res.plot()
+    assert built_panes == [
+        "Plot callback '_failing_plot' (failed)",
+        "Plot callback '_raising_plot_callback' (failed)",
+    ]
+    reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+    assert "synthetic plot failure" in reported
+    assert "bad plot callback" in reported
+
+
+def test_plot_callback_that_calls_to_auto_plots_keeps_its_panes_under_warnings_as_errors():
+    bench = bn.Bench("plot_callback_nested_to_auto_plots", _CountingSweep())
+    res = bench.plot_sweep(
+        "cb_nested_plots",
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+    )
+    returned = []
+
+    def _auto_plots_callback(r):
+        panel = r.to_auto_plots(extra_panels=[_failing_extra_panel, _later_extra_panel])
+        returned.append(panel)
+        return panel
+
+    res.bench_cfg.plot_callbacks = [_auto_plots_callback, _raising_plot_callback]
+    built_panes = []
+
+    def _spy_report(what, exc):
+        pane = report_render_failure(what, exc)
+        built_panes.append(pane.name)
+        return pane
+
+    with (
+        unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning) as raised,
+    ):
+        res.plot()
+    assert built_panes == [
+        "Extra panel '_failing_extra_panel' (failed)",
+        "Plot callback '_raising_plot_callback' (failed)",
+    ]
+    assert len(returned) == 1
+    assert "LATER_EXTRA_PANEL" in _pane_texts(returned[0])
+    reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+    assert "synthetic extra panel failure" in reported
+    assert "bad plot callback" in reported
+
+
+def test_extra_panel_that_calls_plot_keeps_its_panes_under_warnings_as_errors():
+    # plot() inside to_auto_plots joins the report's holder. A release of its own
+    # raised inside the extra-panel loop, which reported the panel as failed.
+    bench = bn.Bench("extra_panel_nested_plot", _CountingSweep())
+    res = bench.plot_sweep(
+        "panel_nested_plot",
+        input_vars=["x"],
+        result_vars=["y"],
+        run_cfg=bn.BenchRunCfg(cache_samples=False, subsampling_divisions=1, auto_plot=False),
+    )
+    res.bench_cfg.plot_callbacks = [_raising_plot_callback, _good_plot_callback]
+    returned = []
+
+    def _plot_panel(r):
+        panel = r.plot()
+        returned.append(panel)
+        return panel
+
+    built_panes = []
+
+    def _spy_report(what, exc):
+        pane = report_render_failure(what, exc)
+        built_panes.append(pane.name)
+        return pane
+
+    with (
+        unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="bad plot callback"),
+    ):
+        res.to_auto_plots(extra_panels=[_plot_panel])
+    assert built_panes == ["Plot callback '_raising_plot_callback' (failed)"]
+    assert len(returned) == 1
+    assert "GOOD_PLOT_CALLBACK" in _pane_texts(returned[0])
 
 
 _LATER_AUTO_CALLS: list[int] = []
@@ -406,7 +567,7 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
             return pane
 
         with (
-            unittest.mock.patch.object(bench_result_module, "report_render_failure", _spy_report),
+            unittest.mock.patch.object(render_failure_module, "report_render_failure", _spy_report),
             unittest.mock.patch.object(
                 self.res.bench_cfg,
                 "to_post_description",
@@ -419,6 +580,53 @@ class TestExtraPanelWarningAsError(unittest.TestCase):
         assert _LATER_PANEL_CALLS == [1], "a panel after the failed one must still run"
         assert built_panes == ["Extra panel '_failing_extra_panel' (failed)"]
         post_description.assert_called_once()
+
+    def test_warning_as_error_reports_a_failed_panel_and_a_failed_plugin(self):
+        # The plugin fails inside the nested to_auto calls. Under `-W error` both
+        # failures must come out, after the whole report is built.
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            unittest.mock.patch.object(
+                self.res.bench_cfg,
+                "to_post_description",
+                wraps=self.res.bench_cfg.to_post_description,
+            ) as post_description,
+            warnings.catch_warnings(action="error", category=RenderFailedWarning),
+            pytest.raises(RenderFailedWarning) as raised,
+        ):
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        reported = "\n".join([str(raised.value), *getattr(raised.value, "__notes__", [])])
+        assert "synthetic extra panel failure" in reported
+        assert "synthetic plugin failure" in reported
+        post_description.assert_called_once()
+
+    def test_failed_panel_and_failed_plugin_both_warn(self):
+        failing_plugin = unittest.mock.Mock()
+        failing_plugin.name = "synthetic"
+        failing_plugin.render.side_effect = RuntimeError("synthetic plugin failure")
+        registry = unittest.mock.Mock()
+        registry.select.return_value = [failing_plugin]
+        with (
+            unittest.mock.patch.object(bench_result_module, "get_registry", return_value=registry),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            self.res.to_auto_plots(extra_panels=[_failing_extra_panel])
+        msgs = [str(w.message) for w in caught if issubclass(w.category, RenderFailedWarning)]
+        # One warning per failure: the panel fails once, and the plugin fails each
+        # time the report renders it. A warning emitted twice, or also at report
+        # time before release, changes these counts.
+        plugin_failures = failing_plugin.render.call_count
+        assert plugin_failures >= 1
+        assert len(msgs) == 1 + plugin_failures, msgs
+        assert sum("synthetic extra panel failure" in m for m in msgs) == 1
+        assert sum("synthetic plugin failure" in m for m in msgs) == plugin_failures
+        assert all(w.filename == __file__ for w in caught if w.category is RenderFailedWarning)
 
     def test_failure_pane_and_later_panel_both_show(self):
         with warnings.catch_warnings(record=True) as caught:
