@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib
 import sys
 import textwrap
+import types
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -75,12 +76,10 @@ def _run_bench_then_lose_its_module(tmp_path: Path, monkeypatch, runs: int) -> P
     """Run an over_time bench from a throwaway module, then make it unimportable."""
     import bencher as bn
 
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / f"{_MODULE_NAME}.py").write_text(textwrap.dedent(_BENCH_MODULE))
-    monkeypatch.syspath_prepend(str(src))
-    importlib.invalidate_caches()
-    module = importlib.import_module(_MODULE_NAME)
+    # In memory, not a file: coverage would look for a deleted file's source.
+    module = types.ModuleType(_MODULE_NAME)
+    exec(compile(textwrap.dedent(_BENCH_MODULE), f"<{_MODULE_NAME}>", "exec"), module.__dict__)  # noqa: S102
+    monkeypatch.setitem(sys.modules, _MODULE_NAME, module)
 
     work = tmp_path / "work"
     work.mkdir()
@@ -100,9 +99,7 @@ def _run_bench_then_lose_its_module(tmp_path: Path, monkeypatch, runs: int) -> P
         )
         bench.close()
 
-    # The machine that cleans the cache dir does not have the module. The file
-    # stays on disk (coverage reads it at the end), but off the import path.
-    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(src)])
+    # The machine that cleans the cache dir does not have the module.
     monkeypatch.delitem(sys.modules, _MODULE_NAME)
     importlib.invalidate_caches()
     with pytest.raises(ImportError):
