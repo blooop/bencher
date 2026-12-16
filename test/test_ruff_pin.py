@@ -2,8 +2,9 @@
 
 ruff.toml selects ALL rules, so a new ruff minor turns on new rules.  CI runs ``pixi
 update`` before ``pixi run ci``, so the pyproject cap, not pixi.lock, decides which ruff
-CI lints with.  The cap must admit the hook's version and no later minor, and Dependabot
-must not open a pull request that widens it.
+CI lints with.  The cap must admit the hook's version and no later minor, it must name an
+exact patch release so that no new ruff arrives without a bump, and Dependabot must not
+open a pull request that moves it to a new minor.
 """
 
 import re
@@ -59,6 +60,18 @@ def test_pyproject_ruff_admits_no_later_minor():
     assert not req.specifier.contains(next_minor), (
         f"{PYPROJECT.name} asks for {req}, which lets `pixi update` take ruff {next_minor};"
         f" the hook in {PRE_COMMIT.name} is on {hook.major}.{hook.minor}"
+    )
+
+
+def test_pyproject_ruff_is_capped_at_an_exact_patch():
+    req = pyproject_ruff()
+    caps = [spec for spec in req.specifier if spec.operator == "<="]
+    assert len(caps) == 1, (
+        f"{PYPROJECT.name} asks for {req}; cap ruff with `<=` at the exact patch release"
+        " that was checked, so `pixi update` takes no new ruff without a bump"
+    )
+    assert len(Version(caps[0].version).release) == 3, (
+        f"{PYPROJECT.name} caps ruff at {caps[0].version}; name the full X.Y.Z release"
     )
 
 
