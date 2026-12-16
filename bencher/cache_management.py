@@ -28,21 +28,30 @@ names still referenced by anything the cache can see and deletes only the
 files that no reference names.  See that function for the roots it scans, and
 for the one it provably cannot see (results saved outside the cache with
 ``bencher.render.save_result``).
+
+Reachability GC for media and blobs together
+--------------------------------------------
+:func:`clean_unreferenced` applies the same reachability rule to the media
+folders as well: a media file stays while any record in the cache names it.
+It is the one to use on a cache dir that a CI job saves and restores, because
+it does not need the bench classes to import (see :func:`cache_reachability`).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import io
 import logging
 import pickle
 import shutil
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, BinaryIO, Self
 
 import numpy as np
 import xarray as xr
-from diskcache import Cache
+from diskcache import Cache, Disk
+from diskcache.core import MODE_PICKLE
 
 from bencher.blob_store import DEFAULT_CACHE_DIR, blob_name
 
@@ -482,8 +491,34 @@ class BlobReachability:
         return not self.unreadable
 
 
-def _collect_array_blob_names(values: ArrayLike, names: set[str]) -> None:
-    """Add every blob name appearing in a numpy array of dataset cells."""
+@dataclasses.dataclass
+class _References:
+    """What the roots name: blob filenames, and media paths under the cache dir."""
+
+    blobs: set[str] = dataclasses.field(default_factory=set)
+    media: set[str] = dataclasses.field(default_factory=set)
+
+    def add(self, value: str) -> None:
+        """Record what the string *value* can name."""
+        name = blob_name(value)
+        if name is not None:
+            self.blobs.add(name)
+        parts = value.replace("\\", "/").split("/")
+        for i, part in enumerate(parts):
+            if part in _MEDIA_FOLDERS:
+                self.media.add("/".join(parts[i:]))
+
+
+def _is_leaf(value: object) -> bool:
+    return isinstance(value, (bool, int, float, complex, bytes, bytearray, type(None))) or (
+        isinstance(value, np.generic) and not isinstance(value, np.str_)
+    )
+
+
+def _collect_array_references(
+    values: ArrayLike, refs: _References, seen: set[int], depth: int
+) -> None:
+    """Add every reference in a numpy array of dataset cells."""
     arr = np.asarray(values)
     # Cells holding paths are object or unicode dtype; numeric dtypes (including
     # the -1 legacy sentinel and NaN fills) cannot hold a reference.
@@ -491,13 +526,16 @@ def _collect_array_blob_names(values: ArrayLike, names: set[str]) -> None:
         return
     for val in arr.flat:
         if isinstance(val, str):
-            name = blob_name(val)
-            if name is not None:
-                names.add(name)
+            refs.add(val)
+        elif not _is_leaf(val):
+            # An object cell (a user enum value, a container) may hold a path.
+            _walk_references(val, refs, seen, depth + 1)
 
 
-def _collect_xarray_blob_names(obj: xr.Dataset | xr.DataArray, names: set[str]) -> None:
-    """Add every blob name in *obj*, including coordinates.
+def _collect_xarray_references(
+    obj: xr.Dataset | xr.DataArray, refs: _References, seen: set[int], depth: int
+) -> None:
+    """Add every reference in *obj*, including coordinates.
 
     A ``Dataset`` is scanned through ``.variables``, which is every data
     variable **and** every coordinate.  For a history record that matters: the
@@ -507,57 +545,154 @@ def _collect_xarray_blob_names(obj: xr.Dataset | xr.DataArray, names: set[str]) 
     """
     if isinstance(obj, xr.Dataset):
         for var in obj.variables.values():
-            _collect_array_blob_names(var.values, names)
+            _collect_array_references(var.values, refs, seen, depth)
     else:
-        _collect_array_blob_names(obj.values, names)
+        _collect_array_references(obj.values, refs, seen, depth)
         for coord in obj.coords.values():
-            _collect_array_blob_names(coord.values, names)
+            _collect_array_references(coord.values, refs, seen, depth)
 
 
-def _walk_blob_references(value: object, names: set[str], seen: set[int], depth: int = 0) -> None:
-    """Recursively add every blob name reachable from *value*.
+def _walk_references(value: object, refs: _References, seen: set[int], depth: int = 0) -> None:
+    """Recursively add every blob name and media path reachable from *value*.
 
     Descends through the shapes that actually hold cached datasets: containers,
-    xarray objects, numpy arrays, and the instance dicts of bencher-owned
-    objects (``BenchResult``, ``BenchCfg``, ...).  Objects from other packages
-    are leaves — walking param/numpy internals would cost far more than it could
-    find, since a blob reference only ever lives in a dataset cell.
+    xarray objects, numpy arrays, the instance dicts of bencher-owned objects
+    (``BenchResult``, ``BenchCfg``, ...), and the stand-ins for objects whose
+    class did not import (see :class:`_Unimportable`).  Other objects are
+    leaves — walking param/numpy internals would cost far more than it could
+    find, since a reference lives in a dataset cell or a worker's result.
     """
-    if depth > _MAX_REF_WALK_DEPTH or isinstance(
-        value, (bool, int, float, bytes, bytearray, type(None))
-    ):
+    if depth > _MAX_REF_WALK_DEPTH or _is_leaf(value):
         return
     if isinstance(value, str):
-        name = blob_name(value)
-        if name is not None:
-            names.add(name)
+        refs.add(value)
     elif isinstance(value, (xr.Dataset, xr.DataArray)):
-        _collect_xarray_blob_names(value, names)
+        _collect_xarray_references(value, refs, seen, depth)
     elif isinstance(value, np.ndarray):
-        _collect_array_blob_names(value, names)
+        _collect_array_references(value, refs, seen, depth)
     elif id(value) not in seen:
         # Every object added here stays reachable from the root for the duration
         # of the walk, so an id() can never be recycled underneath us.
         seen.add(id(value))
         for item in _blob_reference_children(value):
-            _walk_blob_references(item, names, seen, depth + 1)
+            _walk_references(item, refs, seen, depth + 1)
 
 
 def _blob_reference_children(value: object) -> Iterable:
     """The sub-values of *value* worth recursing into, empty for a leaf."""
     if isinstance(value, dict):
-        return value.values()
+        return [*value.keys(), *value.values()]
     if isinstance(value, (list, tuple, set, frozenset)):
         return value
+    if isinstance(value, _Unimportable):
+        return [*value.unimportable_parts(), *vars(value).values()]
     if type(value).__module__.split(".")[0] == "bencher" and hasattr(value, "__dict__"):
         return vars(value).values()
     return ()
 
 
-def _scan_cache_for_blob_names(cache_path: Path, names: set[str], unreadable: list[str]) -> None:
+# ---------------------------------------------------------------------------
+# Reading a root whose classes may not import
+# ---------------------------------------------------------------------------
+
+
+class _Unimportable:
+    """Stand-in for an object whose class the scan cannot import.
+
+    A cache dir that a CI job restores on a fresh machine pickles the bench's
+    own classes (the worker config in ``benchmark_inputs``, user enum values in a
+    history coordinate), and that machine may not have their module.  A plain
+    unpickle then fails, the root reads as unreadable, and GC deletes nothing.
+
+    The scan unpickles with :class:`_ScanUnpickler`, which puts a subclass of this
+    in place of each class it cannot find.  The stand-in runs no code of the
+    missing class: it only keeps what the pickle hands it — constructor
+    arguments, the ``__setstate__`` state, and dict/list items — so the walk
+    still reaches bencher's own objects, the datasets, and any path inside.
+    """
+
+    _unimportable_name = "?"
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        obj = super().__new__(cls)
+        obj.unimportable_parts().extend((args, kwargs))
+        return obj
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Do nothing: ``__new__`` kept the arguments."""
+
+    def unimportable_parts(self) -> list:
+        # Not set when pickle builds the object with ``object.__new__`` alone.
+        return self.__dict__.setdefault("_unimportable_state", [])
+
+    def __setstate__(self, state: object) -> None:
+        self.unimportable_parts().append(state)
+
+    def __setitem__(self, key: object, value: object) -> None:
+        self.unimportable_parts().append((key, value))
+
+    def append(self, value: object) -> None:
+        self.unimportable_parts().append(value)
+
+    def extend(self, values: Iterable) -> None:
+        self.unimportable_parts().extend(values)
+
+    def add(self, value: object) -> None:
+        self.unimportable_parts().append(value)
+
+    def __repr__(self) -> str:
+        return f"<unimportable {self._unimportable_name}>"
+
+
+# One stand-in class per missing (module, name), shared across scans.
+_STAND_INS: dict[tuple[str, str], type[_Unimportable]] = {}
+
+
+class _ScanUnpickler(pickle.Unpickler):
+    """An unpickler that puts an :class:`_Unimportable` in place of a missing class.
+
+    It imports every class it can, exactly as ``pickle.load`` does, so it is no
+    safer than ``pickle.load``: unpickling can run code from the pickle.  It
+    only stops a *missing* class from making the record unreadable.
+    """
+
+    def find_class(self, module: str, name: str) -> Any:
+        try:
+            return super().find_class(module, name)
+        except Exception:  # noqa: BLE001 - any failure to import gets a stand-in
+            key = (module, name)
+            if key not in _STAND_INS:
+                _STAND_INS[key] = type(
+                    name, (_Unimportable,), {"_unimportable_name": f"{module}.{name}"}
+                )
+            return _STAND_INS[key]
+
+
+def _scan_load(file: BinaryIO) -> object:
+    return _ScanUnpickler(file).load()
+
+
+class _ScanDisk(Disk):
+    """A diskcache ``Disk`` that reads pickled keys and values with the scan unpickler."""
+
+    def get(self, key: Any, raw: bool) -> Any:
+        if raw:
+            return super().get(key, raw)
+        return _scan_load(io.BytesIO(key))
+
+    def fetch(self, mode: int, filename: str | None, value: Any, read: bool) -> Any:
+        if mode != MODE_PICKLE:
+            return super().fetch(mode, filename, value, read)
+        if value is None:
+            with (Path(self._directory) / str(filename)).open("rb") as reader:
+                return _scan_load(reader)
+        return _scan_load(io.BytesIO(value))
+
+
+def _scan_cache(cache_path: Path, refs: _References, unreadable: list[str]) -> None:
     """Walk every value in one diskcache, recording roots that cannot be read."""
     try:
-        cache = Cache(str(cache_path))
+        cache = Cache(str(cache_path), disk=_ScanDisk)
     except Exception as exc:  # noqa: BLE001 - unreadable root is reported, GC aborts
         unreadable.append(f"{cache_path}: cannot open ({type(exc).__name__}: {exc})")
         return
@@ -569,6 +704,8 @@ def _scan_cache_for_blob_names(cache_path: Path, names: set[str], unreadable: li
         return
     try:
         for key in keys:
+            if isinstance(key, str):
+                refs.add(key)
             try:
                 value = cache[key]
             except KeyError:
@@ -579,7 +716,7 @@ def _scan_cache_for_blob_names(cache_path: Path, names: set[str], unreadable: li
                     f"{cache_path}[{key!r}]: cannot deserialize ({type(exc).__name__}: {exc})"
                 )
                 continue
-            _walk_blob_references(value, names, set())
+            _walk_references(value, refs, set())
     finally:
         cache.close()
 
@@ -618,6 +755,12 @@ def blob_reachability(
     cache that exists but cannot be opened, listed, or deserialized is recorded
     in :attr:`BlobReachability.unreadable`.
 
+    A record whose classes do not import (the bench module is not on this
+    machine's path) still scans: each missing class becomes a stand-in that
+    keeps its pickled state (see :class:`_Unimportable`).  **The scan still
+    unpickles**, so it carries the same trust assumption as before: scan only a
+    cache dir you trust.
+
     Args:
         cachedir: Root cache directory.
         extra_roots: Extra ``save_result`` pickles, or directories of them, to
@@ -629,25 +772,35 @@ def blob_reachability(
         A :class:`BlobReachability` describing the live set and any root that
         could not be scanned.
     """
-    names: set[str] = set()
+    refs, unreadable = _scan_roots(cachedir, _BLOB_REFERENCE_CACHES, extra_roots)
+    return BlobReachability(names=frozenset(refs.blobs), unreadable=tuple(unreadable))
+
+
+def _scan_roots(
+    cachedir: str,
+    cache_names: Iterable[str],
+    extra_roots: Iterable[str | Path] | None,
+) -> tuple[_References, list[str]]:
+    """Walk the named diskcaches under *cachedir* and the *extra_roots* pickles."""
+    refs = _References()
     unreadable: list[str] = []
     root = Path(cachedir)
 
-    for cache_name in _BLOB_REFERENCE_CACHES:
+    for cache_name in cache_names:
         cache_path = root / cache_name
         if cache_path.is_dir():
-            _scan_cache_for_blob_names(cache_path, names, unreadable)
+            _scan_cache(cache_path, refs, unreadable)
 
     for path in _extra_root_files(extra_roots, unreadable):
         try:
             with path.open("rb") as fh:
-                value = pickle.load(fh)  # noqa: S301 - caller-named roots of our own cache
+                value = _scan_load(fh)
         except Exception as exc:  # noqa: BLE001 - unreadable root is reported, GC aborts
             unreadable.append(f"{path}: cannot load ({type(exc).__name__}: {exc})")
             continue
-        _walk_blob_references(value, names, set())
+        _walk_references(value, refs, set())
 
-    return BlobReachability(names=frozenset(names), unreadable=tuple(unreadable))
+    return refs, unreadable
 
 
 def _unreferenced_blobs(
@@ -694,11 +847,11 @@ def _unreferenced_blobs(
     return orphans, orphan_bytes
 
 
-def _report_incomplete(reachability: BlobReachability) -> None:
+def _report_incomplete(reachability: BlobReachability | CacheReachability) -> None:
     """Log why an incomplete reachability scan collected nothing."""
     logger.warning(
-        "Blob GC collected nothing: %d cache root(s) could not be scanned, so no "
-        "blob can be proven unreferenced. Fix or delete the entries below (bencher "
+        "Cache GC collected nothing: %d cache root(s) could not be scanned, so no "
+        "file can be proven unreferenced. Fix or delete the entries below (bencher "
         "discards unreadable history records itself on the next run) and retry:\n%s",
         len(reachability.unreadable),
         "\n".join(f"  {line}" for line in reachability.unreadable),
@@ -823,3 +976,156 @@ def print_orphaned_blobs(
         print(f"    ... and {len(orphans) - _MAX_ORPHANS_LISTED} more")  # noqa: T201 - CLI report output
     if dry_run and orphans:
         print("  Dry run: nothing deleted. Re-run with dry_run=False to reclaim.")  # noqa: T201 - CLI report output
+
+
+# ---------------------------------------------------------------------------
+# Reachability GC for media and blobs together
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class CacheReachability:
+    """Which media and blob files are still named by a record in the cache.
+
+    Attributes:
+        media: Media paths relative to the cache dir (``img/<name>/<key>/<file>``),
+            cut from each path a record holds at its media folder.  The cut makes
+            the match independent of where the cache dir sat when the record was
+            written, so a restored cache dir still protects its files.
+        blobs: Blob *filenames* reached from some root.
+        unreadable: One line per root that could not be scanned.  One entry makes
+            the scan untrustworthy, so :attr:`complete` gates deletion.
+    """
+
+    media: frozenset[str]
+    blobs: frozenset[str]
+    unreadable: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """True when every root was scanned, so absence of a name proves garbage."""
+        return not self.unreadable
+
+    def names_media(self, relpath: str) -> bool:
+        """True when a record names *relpath*, or a directory that holds it."""
+        parts = relpath.split("/")
+        return any("/".join(parts[:n]) in self.media for n in range(2, len(parts) + 1))
+
+
+def cache_reachability(
+    cachedir: str = DEFAULT_CACHE_DIR,
+    extra_roots: Iterable[str | Path] | None = None,
+) -> CacheReachability:
+    """Collect every media path and blob name a record in the cache names.
+
+    Roots scanned: every managed diskcache under *cachedir* (``history``,
+    ``benchmark_inputs``, ``sample_cache``) and the *extra_roots* pickles.  The
+    sample cache is a root here because a cache hit hands back the media path the
+    worker returned.  A missing cache contributes nothing; a cache that cannot be
+    opened, listed or read is recorded in :attr:`CacheReachability.unreadable`.
+
+    The bench classes need not import: a missing class becomes a stand-in that
+    keeps its pickled state, so the walk still reaches the datasets.  **The scan
+    still unpickles every record**, with the same trust assumption as
+    :func:`blob_reachability`: scan only a cache dir you trust.
+    """
+    refs, unreadable = _scan_roots(cachedir, _MANAGED_CACHES, extra_roots)
+    return CacheReachability(
+        media=frozenset(refs.media), blobs=frozenset(refs.blobs), unreadable=tuple(unreadable)
+    )
+
+
+def _unreferenced_media(
+    cachedir: str,
+    reachability: CacheReachability,
+    dry_run: bool,
+    min_age_seconds: float,
+) -> tuple[list[str], int]:
+    """List (and optionally delete) media files that no record names."""
+    root = Path(cachedir)
+    now = time.time()
+    orphans: list[str] = []
+    orphan_bytes = 0
+    for folder in _MEDIA_FOLDERS:
+        folder_root = root / folder
+        if not folder_root.is_dir():
+            continue
+        for path in sorted(folder_root.rglob("*")):
+            # Only media files: a viewer page next to a recording, or a partial
+            # ``.tmp`` write, is not ours to delete.
+            if path.suffix.lower() not in _MEDIA_EXTENSIONS or not path.is_file():
+                continue
+            if reachability.names_media(path.relative_to(root).as_posix()):
+                continue
+            try:
+                stat = path.stat()
+            except OSError as exc:
+                logger.warning("Could not stat media file %s: %s", path, exc)
+                continue
+            if min_age_seconds > 0 and (now - stat.st_mtime) < min_age_seconds:
+                continue
+            orphans.append(str(path))
+            orphan_bytes += stat.st_size
+            if not dry_run:
+                try:
+                    path.unlink()
+                except OSError as exc:
+                    logger.warning("Failed to remove unreferenced media file %s: %s", path, exc)
+    return orphans, orphan_bytes
+
+
+def clean_unreferenced(
+    cachedir: str = DEFAULT_CACHE_DIR,
+    dry_run: bool = True,
+    extra_roots: Iterable[str | Path] | None = None,
+    min_age_seconds: float = 0.0,
+) -> tuple[list[str], int]:
+    """Find and optionally delete the media and blob files that no record names.
+
+    This is reachability GC over the whole cache dir: the media folders
+    (``img``, ``vid``, ``rrd``, ``generic``) and ``blobs``.  A file stays while
+    a record in the history, the cached results or the sample cache names it
+    (see :func:`cache_reachability`).  Use it on a cache dir that a CI job saves
+    and restores, so that the files of the events an ``over_time`` history no
+    longer holds do not build up.
+
+    Unlike :func:`clean_orphaned_media`, it does not key on the sample cache: a
+    media file that only the history names (an older event of an ``over_time``
+    run) stays.  The bench classes need not import on the machine that runs it.
+
+    The safety rules of :func:`clean_orphaned_blobs` apply: ``dry_run`` is the
+    default; an unreadable root deletes **nothing**, in either mode; only files
+    with a media extension, and only blob-shaped names, are candidates; and
+    *min_age_seconds* protects files a sweep running now may still name.  The
+    scan unpickles every record, so run it only on a cache dir you trust.
+
+    Args:
+        cachedir: Root cache directory.
+        dry_run: If True (the default), only report what would be deleted.
+        extra_roots: Saved-result pickles, or directories of them, whose
+            references count as live.
+        min_age_seconds: Skip files whose mtime is more recent than this.
+
+    Returns:
+        (orphans, total_bytes) — paths of the unreferenced files and their size.
+    """
+    reachability = cache_reachability(cachedir, extra_roots=extra_roots)
+    if not reachability.complete:
+        _report_incomplete(reachability)
+        return [], 0
+    media, media_bytes = _unreferenced_media(cachedir, reachability, dry_run, min_age_seconds)
+    blobs, blob_bytes = _unreferenced_blobs(
+        cachedir,
+        BlobReachability(names=reachability.blobs),
+        dry_run,
+        min_age_seconds,
+    )
+    action = "Dry run: found" if dry_run else "Deleted"
+    logger.info(
+        "%s %d unreferenced media files and %d blobs (%d bytes)",
+        action,
+        len(media),
+        len(blobs),
+        media_bytes + blob_bytes,
+    )
+    return media + blobs, media_bytes + blob_bytes

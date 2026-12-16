@@ -27,6 +27,11 @@ Two more stores live alongside them:
 - `cachedir/blobs/` — content-addressed payloads for `ResultDataSet`. Reclaim orphans with
   `bn.clean_orphaned_blobs()`.
 
+To reclaim the media files and blobs that no record names, in one pass, use
+`bn.clean_unreferenced(cachedir, dry_run=False)`. It needs no import of the bench classes,
+so a CI job that saves and restores the cache dir can run it before the save. It reads the
+records with the same unpickle as the rest of bencher, so the warning below applies.
+
 > **Use only a cache directory that you created.** The stores above hold pickles, and
 > bencher loads them, so anyone who can write `cachedir/` can run code in the process that
 > reads it. The same applies to a directory that you pass with `--cachedir` or
