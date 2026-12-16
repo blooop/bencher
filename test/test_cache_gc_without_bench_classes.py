@@ -16,7 +16,6 @@ key and the cache dir now sits at another absolute path.
 from __future__ import annotations
 
 import importlib
-import shutil
 import sys
 import textwrap
 from datetime import datetime, timedelta
@@ -101,8 +100,9 @@ def _run_bench_then_lose_its_module(tmp_path: Path, monkeypatch, runs: int) -> P
         )
         bench.close()
 
-    # The machine that cleans the cache dir does not have the module.
-    shutil.rmtree(src)
+    # The machine that cleans the cache dir does not have the module. The file
+    # stays on disk (coverage reads it at the end), but off the import path.
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(src)])
     monkeypatch.delitem(sys.modules, _MODULE_NAME)
     importlib.invalidate_caches()
     with pytest.raises(ImportError):
