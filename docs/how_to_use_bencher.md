@@ -390,7 +390,9 @@ event out with `max_time_events` leaves its file behind. `bn.clean_orphaned_blob
 the blobs no stored result or history event references any more (`dry_run=False` reclaims
 them; `pixi run cache-blob-orphans` / `cache-blob-gc` from a checkout). Results written with
 `bn.save_result` live at paths bencher does not record, so pass them as
-`extra_roots=[...]` to keep their payloads protected.
+`extra_roots=[...]` to keep their payloads protected. `bn.clean_unreferenced()` does the
+same for the media folders and the blobs together, and works when the bench classes do
+not import: use it on a cache dir that a CI job saves and restores.
 
 For images: use `bn.gen_image_path("name")` to generate unique paths.
 For videos: use `bn.VideoWriter()` to collect frames and `.write()` to save.

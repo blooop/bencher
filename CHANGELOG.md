@@ -109,6 +109,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   many samples it keeps out. `bench_results_to_optuna_trials` keeps its signature.
 
 ### Fixed
+- **The run-level `max_time_events` trim deletes the media files of the events it
+  drops**, unless a kept event still names them. Before, only the per-variable limit
+  deleted files, so an `over_time` cache dir grew on every run.
+- **Blob GC works when the bench classes do not import.** `clean_orphaned_blobs()`
+  unpickled each stored result, and a class that did not import (a cache dir restored
+  on a machine without the bench module) made the root unreadable, so GC deleted
+  nothing. The scan now puts a stand-in in place of a missing class. The stand-in keeps
+  the pickled state and runs no code of its own. The scan still unpickles, so use it
+  only on a cache dir that you trust.
+- **`bn.clean_unreferenced(cachedir, dry_run=...)`** deletes the media files (`img/`,
+  `vid/`, `rrd/`, `generic/`) and the blobs that no record in the history, the cached
+  results or the sample cache names. Use it on a cache dir that a CI job saves and
+  restores. Unlike `clean_orphaned_media()`, it keeps a media file that only the
+  history names. An unreadable record makes it delete nothing.
 - **`Bench.close()` closes the result-collector caches when the sample-cache close
   raises.** Before, the error left both collector caches open. Now every cache closes,
   and the first error propagates, with a later error as a note on it.
