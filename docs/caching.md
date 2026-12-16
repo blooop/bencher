@@ -32,6 +32,19 @@ To reclaim the media files and blobs that no record names, in one pass, use
 so a CI job that saves and restores the cache dir can run it before the save. It reads the
 records with the same unpickle as the rest of bencher, so the warning below applies.
 
+`clean_unreferenced` keeps every file that a record names, and a config change leaves its
+old records behind. A new input, constant or bench name gives the `over_time` history a
+new key, and a new result variable gives `benchmark_inputs` a new key. The records under
+the old keys stay, with all the files they name. `bn.expire_records(cachedir,
+max_idle_seconds=..., dry_run=False)` deletes such a record when nothing names it (the
+series index names the history key each series wrote last, and the entry under the bench
+name lists the result keys of its last sweeps) and no run wrote it for longer than
+`max_idle_seconds`. The clock is the newest write in the cache, so a cache dir restored
+after a long pause loses nothing. Run `clean_unreferenced` after it. To see what it
+would delete, and the bytes it would free, first run
+`bn.record_retention(cachedir, max_idle_seconds=...)`, which changes nothing; its
+`summary_line()` is one line for a CI log.
+
 > **Use only a cache directory that you created.** The stores above hold pickles, and
 > bencher loads them, so anyone who can write `cachedir/` can run code in the process that
 > reads it. The same applies to a directory that you pass with `--cachedir` or

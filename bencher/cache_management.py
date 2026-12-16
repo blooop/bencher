@@ -39,11 +39,13 @@ it does not need the bench classes to import (see :func:`cache_reachability`).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import io
 import logging
 import pickle
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Self
@@ -1129,3 +1131,424 @@ def clean_unreferenced(
         media_bytes + blob_bytes,
     )
     return media + blobs, media_bytes + blob_bytes
+
+
+# ---------------------------------------------------------------------------
+# Expiry of records that no current config reads
+# ---------------------------------------------------------------------------
+
+_HISTORY_CACHE = "history"
+_RESULTS_CACHE = "benchmark_inputs"
+_SAMPLE_CACHE = "sample_cache"
+# A namespaced history key is ``(namespace, key)``; see ``NamespacedHistory``.
+_NAMESPACED_KEY_LEN = 2
+
+
+@dataclasses.dataclass(frozen=True)
+class CacheRecord:
+    """One record that a config change can leave behind, and when a run wrote it.
+
+    Two caches hold such records.  ``history`` holds one over_time history per
+    config (inputs, constants and bench name); a series index entry
+    (``__history_last_seen__:<series>``) names the key each series wrote last.
+    ``benchmark_inputs`` holds one result per config (result variables
+    included); an entry under the bench name lists the keys of the bench's
+    last sweeps.
+
+    Attributes:
+        cache: ``"history"`` or ``"benchmark_inputs"``.
+        key: The raw cache key: a config hash, or ``(namespace, hash)`` in a
+            namespaced history.
+        stored: The unix time diskcache stamped when a run last wrote it.
+        current: True when an index entry (history) or a bench-name list
+            (benchmark_inputs) names it: the next run of that bench reads it.
+        idle_seconds: Time from :attr:`stored` to the newest write anywhere in
+            the same cache.
+    """
+
+    cache: str
+    key: str | tuple
+    stored: float
+    current: bool
+    idle_seconds: float
+
+    def expired(self, max_idle_seconds: float) -> bool:
+        """True when nothing names it and no run wrote it for *max_idle_seconds*."""
+        return not self.current and self.idle_seconds > max_idle_seconds
+
+
+@dataclasses.dataclass(frozen=True)
+class RecordRetention:
+    """What :func:`expire_records` would remove from a cache dir, measured.
+
+    The byte counts are for the media and blob files that only the counted
+    records name, so they are what :func:`clean_unreferenced` frees after the
+    expiry.
+
+    Attributes:
+        max_idle_seconds: The idle time the report used.
+        records: Every history record and ``benchmark_inputs`` entry.
+        expired_files, expired_bytes: Files only expired records name.
+        superseded_bytes: Bytes of the files only superseded records (the ones
+            nothing names) name, at any idle time: what a shorter idle time
+            could free at most.
+        inactive_column_files, inactive_column_bytes: Files only the dormant
+            and retired columns of the history records that stay name.
+            Measured only: no function here drops a column.
+        unreadable: One line per cache entry that could not be read.  One
+            entry makes the report incomplete, and then nothing expires.
+    """
+
+    max_idle_seconds: float
+    records: tuple[CacheRecord, ...] = ()
+    expired_files: int = 0
+    expired_bytes: int = 0
+    superseded_bytes: int = 0
+    inactive_column_files: int = 0
+    inactive_column_bytes: int = 0
+    unreadable: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """True when every entry was read, so the expired set can be trusted."""
+        return not self.unreadable
+
+    @property
+    def expired(self) -> tuple[CacheRecord, ...]:
+        """The records an expiry would delete; none when the report is incomplete."""
+        if not self.complete:
+            return ()
+        return tuple(r for r in self.records if r.expired(self.max_idle_seconds))
+
+    def summary_line(self) -> str:
+        """One line for a CI log."""
+        days = self.max_idle_seconds / 86400
+        parts = []
+        for cache in (_HISTORY_CACHE, _RESULTS_CACHE):
+            mine = [r for r in self.records if r.cache == cache]
+            old = [r for r in mine if not r.current]
+            oldest = max((r.idle_seconds for r in old), default=0.0) / 86400
+            expired = sum(1 for r in self.expired if r.cache == cache)
+            parts.append(
+                f"{cache}: {len(mine)} records, {len(old)} superseded "
+                f"(oldest idle {oldest:.1f} d), {expired} idle > {days:g} d"
+            )
+        line = (
+            "; ".join(parts) + f"; files only expired records name: {self.expired_files} "
+            f"({_fmt_size(self.expired_bytes)}); "
+            f"only superseded records: {_fmt_size(self.superseded_bytes)}; "
+            f"only dormant/retired columns: {self.inactive_column_files} files "
+            f"({_fmt_size(self.inactive_column_bytes)})"
+        )
+        if not self.complete:
+            line += f"; INCOMPLETE, nothing expires: {len(self.unreadable)} entries unreadable"
+        return line
+
+
+def _check_max_idle(max_idle_seconds: float) -> None:
+    if not max_idle_seconds > 0:
+        msg = f"max_idle_seconds must be positive, got {max_idle_seconds!r}"
+        raise ValueError(msg)
+
+
+def _split_namespace(key: object) -> tuple[str, object]:
+    if isinstance(key, tuple) and len(key) == _NAMESPACED_KEY_LEN and isinstance(key[0], str):
+        return key[0], key[1]
+    return "", key
+
+
+def _is_name_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+@dataclasses.dataclass
+class _CacheScan:
+    """The keys and store times of one cache, and what its index entries name."""
+
+    cache: str
+    rows: list[tuple[object, float]] = dataclasses.field(default_factory=list)
+    index_keys: set[object] = dataclasses.field(default_factory=set)
+    current: set[tuple[str, object]] = dataclasses.field(default_factory=set)
+    values: dict[object, object] = dataclasses.field(default_factory=dict)
+    unreadable: list[str] = dataclasses.field(default_factory=list)
+
+    def records(self) -> list[CacheRecord]:
+        if not self.rows:
+            return []
+        newest = max(stored for _, stored in self.rows)
+        return [
+            CacheRecord(
+                cache=self.cache,
+                key=key,
+                stored=stored,
+                current=_split_namespace(key) in self.current,
+                idle_seconds=newest - stored,
+            )
+            for key, stored in self.rows
+            if key not in self.index_keys
+        ]
+
+
+def _scan_records(cache: Cache, name: str, *, keep_values: bool) -> _CacheScan:
+    """Read every key and store time of one cache, and the entries that name keys.
+
+    Keys and store times come from the cache's SQLite table.  In ``history``,
+    an index entry is known by its key, so only those small entries are read
+    unless *keep_values*.  In ``benchmark_inputs`` a bench-name list is known
+    only by its value, so every value is read.
+    """
+    from bencher.history import last_seen_key
+
+    prefix = last_seen_key("")
+    scan = _CacheScan(cache=name)
+    con = sqlite3.connect(f"file:{Path(cache.directory) / 'cache.db'}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT key, raw, store_time FROM Cache").fetchall()
+    finally:
+        con.close()
+    for db_key, raw, stored in rows:
+        try:
+            key = cache.disk.get(db_key, raw)
+        except Exception as exc:  # noqa: BLE001 - reported, nothing expires
+            scan.unreadable.append(f"{name} key: cannot decode ({type(exc).__name__}: {exc})")
+            continue
+        scan.rows.append((key, float(stored)))
+        namespace, inner = _split_namespace(key)
+        is_index = name == _HISTORY_CACHE and isinstance(inner, str) and inner.startswith(prefix)
+        if not (is_index or keep_values or name == _RESULTS_CACHE):
+            continue
+        try:
+            value = cache[key]
+        except KeyError:
+            continue
+        except Exception as exc:  # noqa: BLE001 - reported, nothing expires
+            scan.unreadable.append(
+                f"{name}[{key!r}]: cannot deserialize ({type(exc).__name__}: {exc})"
+            )
+            continue
+        if is_index:
+            scan.index_keys.add(key)
+            if isinstance(value, dict) and value.get("key") is not None:
+                scan.current.add((namespace, value["key"]))
+        elif name == _RESULTS_CACHE and _is_name_list(value):
+            scan.index_keys.add(key)
+            scan.current.update(("", member) for member in value)
+        if keep_values:
+            scan.values[key] = value
+    return scan
+
+
+def _scan_both(cachedir: str, *, keep_values: bool) -> list[_CacheScan]:
+    scans = []
+    for name in (_HISTORY_CACHE, _RESULTS_CACHE):
+        path = Path(cachedir) / name
+        if path.is_dir():
+            with Cache(str(path), disk=_ScanDisk) as cache:
+                scans.append(_scan_records(cache, name, keep_values=keep_values))
+    return scans
+
+
+def _record_refs(value: object) -> tuple[_References, _References]:
+    """What a record names, split in two.
+
+    The first part is what the live columns and the rest of the record name;
+    the second is what the dormant and retired columns of a history record name.
+    """
+    active, inactive = _References(), _References()
+    if not (isinstance(value, dict) and isinstance(value.get("dataset"), xr.Dataset)):
+        _walk_references(value, active, set())
+        return active, inactive
+    columns = value.get("columns") or {}
+    retired = value.get("retired") or {}
+    inactive_names = {
+        name for name, meta in columns.items() if isinstance(meta, dict) and meta.get("dormant")
+    } | set(retired)
+    dataset = value["dataset"]
+    for name, var in dataset.variables.items():
+        target = inactive if name in inactive_names and name in dataset.data_vars else active
+        _collect_array_references(var.values, target, set(), 0)
+    _walk_references({k: v for k, v in value.items() if k != "dataset"}, active, set())
+    return active, inactive
+
+
+def _merge(parts: Iterable[_References]) -> CacheReachability:
+    media: set[str] = set()
+    blobs: set[str] = set()
+    for part in parts:
+        media |= part.media
+        blobs |= part.blobs
+    return CacheReachability(media=frozenset(media), blobs=frozenset(blobs))
+
+
+def _cache_files(cachedir: str) -> list[tuple[str, bool, int]]:
+    """Every GC candidate under *cachedir*: (relpath or blob name, is_blob, size)."""
+    root = Path(cachedir)
+    files: list[tuple[str, bool, int]] = []
+    for folder in _MEDIA_FOLDERS:
+        folder_root = root / folder
+        if not folder_root.is_dir():
+            continue
+        for path in folder_root.rglob("*"):
+            if path.suffix.lower() in _MEDIA_EXTENSIONS and path.is_file():
+                with contextlib.suppress(OSError):
+                    files.append((path.relative_to(root).as_posix(), False, path.stat().st_size))
+    blobs_dir = root / _BLOBS_FOLDER
+    if blobs_dir.is_dir():
+        for blob in blobs_dir.iterdir():
+            if blob.is_file() and blob_name(blob.name) is not None:
+                with contextlib.suppress(OSError):
+                    files.append((blob.name, True, blob.stat().st_size))
+    return files
+
+
+def _only_named_by(
+    files: list[tuple[str, bool, int]], these: CacheReachability, others: CacheReachability
+) -> tuple[int, int]:
+    """Count and size of the files *these* name and *others* do not."""
+    count = size = 0
+    for name, is_blob, nbytes in files:
+        if is_blob:
+            only = name in these.blobs and name not in others.blobs
+        else:
+            only = these.names_media(name) and not others.names_media(name)
+        if only:
+            count += 1
+            size += nbytes
+    return count, size
+
+
+def record_retention(
+    cachedir: str = DEFAULT_CACHE_DIR,
+    *,
+    max_idle_seconds: float,
+    extra_roots: Iterable[str | Path] | None = None,
+) -> RecordRetention:
+    """Measure what :func:`expire_records` would delete, and the files it frees.
+
+    A dry run of :func:`expire_records` that also sizes the media and blob
+    files that only the expired records name, and the files that only the
+    dormant and retired columns of the history records that stay name.  It
+    changes nothing on disk.  It unpickles every record, with the trust
+    assumption of :func:`cache_reachability`.
+
+    Args:
+        cachedir: Root cache directory.
+        max_idle_seconds: See :func:`expire_records`.
+        extra_roots: Saved-result pickles whose references count as live.
+    """
+    _check_max_idle(max_idle_seconds)
+    scans = _scan_both(cachedir, keep_values=True)
+    unreadable = [line for scan in scans for line in scan.unreadable]
+    records = [record for scan in scans for record in scan.records()]
+    report = RecordRetention(max_idle_seconds=max_idle_seconds, records=tuple(records))
+
+    base = _References()  # index entries, the sample cache, the extra roots
+    for scan in scans:
+        for key in scan.index_keys:
+            _walk_references(scan.values.get(key), base, set())
+    if (Path(cachedir) / _SAMPLE_CACHE).is_dir():
+        _scan_cache(Path(cachedir) / _SAMPLE_CACHE, base, unreadable)
+    for path in _extra_root_files(extra_roots, unreadable):
+        try:
+            with path.open("rb") as fh:
+                _walk_references(_scan_load(fh), base, set())
+        except Exception as exc:  # noqa: BLE001 - reported, nothing expires
+            unreadable.append(f"{path}: cannot load ({type(exc).__name__}: {exc})")
+    if unreadable:
+        return dataclasses.replace(report, unreadable=tuple(unreadable))
+
+    values = {(scan.cache, key): value for scan in scans for key, value in scan.values.items()}
+    refs = {(r.cache, r.key): _record_refs(values.get((r.cache, r.key))) for r in records}
+
+    def named_by(ids: Iterable, *, columns: bool = True) -> list[_References]:
+        return [part for i in ids for part in (refs[i] if columns else refs[i][:1])]
+
+    every = set(refs)
+    expired = {(r.cache, r.key) for r in records if r.expired(max_idle_seconds)}
+    superseded = {(r.cache, r.key) for r in records if not r.current}
+    files = _cache_files(cachedir)
+    expired_files, expired_bytes = _only_named_by(
+        files, _merge(named_by(expired)), _merge([base, *named_by(every - expired)])
+    )
+    _, superseded_bytes = _only_named_by(
+        files, _merge(named_by(superseded)), _merge([base, *named_by(every - superseded)])
+    )
+    kept = every - expired
+    inactive_files, inactive_bytes = _only_named_by(
+        files,
+        _merge(refs[i][1] for i in kept),
+        _merge([base, *named_by(kept, columns=False), *named_by(expired)]),
+    )
+    return dataclasses.replace(
+        report,
+        expired_files=expired_files,
+        expired_bytes=expired_bytes,
+        superseded_bytes=superseded_bytes,
+        inactive_column_files=inactive_files,
+        inactive_column_bytes=inactive_bytes,
+    )
+
+
+def expire_records(
+    cachedir: str = DEFAULT_CACHE_DIR,
+    *,
+    max_idle_seconds: float,
+    dry_run: bool = True,
+) -> list[CacheRecord]:
+    """Delete the history records and cached results that no current config reads.
+
+    A config change (an input, a constant, the bench name; for cached results
+    also a result variable) moves a bench to a new cache key.  The record under
+    the old key stays, and so does every media and blob file it names, because
+    :func:`clean_unreferenced` keeps every file a record names.  This deletes
+    such a record when both hold:
+
+    * nothing names it.  In ``history``, a series index entry names the key
+      each series wrote last, so a record it names is the one the next run of
+      that series reads, however long ago that run was: a bench that runs only
+      on demand keeps its baseline.  In ``benchmark_inputs``, the entry under
+      the bench name lists the keys of its last sweeps; and
+    * no run wrote it for longer than *max_idle_seconds*.  Every run of an
+      over_time bench writes its history record, so this protects a record
+      that a config still in use reads, when two configs of one series run in
+      turn and the index names only the last.
+
+    The clock is the newest write in the same cache, not the wall clock, so a
+    cache dir restored after a long pause loses nothing.  An entry that cannot
+    be read expires nothing: it may be the one that names a record.
+
+    A cached result is read on a cache hit without a write, so its store time
+    can be old while it is in use.  Its loss only costs a new computation on
+    the next run; a lost history record costs the baseline.  Choose
+    *max_idle_seconds* longer than the longest gap between two runs of any
+    config you want to keep.
+
+    Run :func:`clean_unreferenced` afterwards to delete the files that only the
+    expired records named, and run both with no bench in flight.
+    :func:`record_retention` measures the same thing without a change.
+
+    Args:
+        cachedir: Root cache directory.
+        max_idle_seconds: Idle time past which a record nothing names expires.
+        dry_run: If True (the default), only return what would be deleted.
+
+    Returns:
+        The expired records (deleted unless *dry_run*).
+    """
+    _check_max_idle(max_idle_seconds)
+    scans = _scan_both(cachedir, keep_values=False)
+    unreadable = [line for scan in scans for line in scan.unreadable]
+    if unreadable:
+        _report_incomplete(BlobReachability(names=frozenset(), unreadable=tuple(unreadable)))
+        return []
+    expired = [r for scan in scans for r in scan.records() if r.expired(max_idle_seconds)]
+    if not dry_run:
+        for name in (_HISTORY_CACHE, _RESULTS_CACHE):
+            keys = [r.key for r in expired if r.cache == name]
+            if keys:
+                with Cache(str(Path(cachedir) / name), disk=_ScanDisk) as cache:
+                    for key in keys:
+                        cache.delete(key)
+    action = "Dry run: found" if dry_run else "Deleted"
+    logger.info("%s %d expired cache records", action, len(expired))
+    return expired
