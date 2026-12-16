@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`bn.expire_records()`** deletes the `over_time` history records and the
+  `benchmark_inputs` entries that a config change left behind: nothing names them and no
+  run wrote them for longer than `max_idle_seconds`. Before, they stayed for ever, and
+  `clean_unreferenced` kept every media and blob file they named. Dry run by default.
+- **`bn.record_retention()`** measures the same without a change: the records, which of
+  them nothing names, how long each was idle, and the bytes of the files that only the
+  expired records, or only dormant and retired columns, name.
+
 ## [2.4.0] - 2026-12-16
 
 ### Added
