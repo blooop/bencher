@@ -22,6 +22,42 @@ if TYPE_CHECKING:
 _MINIMIZE = "minimize"
 _MAXIMIZE = "maximize"
 
+# The third verdict word: the interval of the change clears 0 but does not clear the
+# margin, so the data show a change and cannot say whether it matters. It never fails
+# a run and never counts as a regression.
+_CHANGED_SIZE_NOT_CLEAR = "changed, size not clear"
+
+# The default name of the dim of a points sweep (``bn.PointsSweep``). It lives here so
+# this light module needs no import of the sweep classes.
+_POINTS_DIM = "point"
+
+
+def _value_text(value: object) -> str:
+    """One input value as text: a float to 6 significant digits, all else as ``str``.
+
+    A string is written bare, with no quotes; a numpy scalar as its Python value.
+    """
+    item = getattr(value, "item", None)
+    if callable(item):
+        value = item()
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return str(value)
+
+
+def _cell_label(cell: Mapping[str, object]) -> str:
+    """An input cell as text: ``object=mug, speed=1.5``. The one formatter for a cell.
+
+    A point of a points sweep is already ``key=value`` text (its label, with quotes on
+    a string so ``"1"`` and ``1`` stay two points), so it is written without the name
+    of its dim: ``a=0.3, obj='mug'``, not ``point=a=0.3, obj='mug'``.
+    """
+    parts = []
+    for k, v in cell.items():
+        text = _value_text(v)
+        parts.append(text if k == _POINTS_DIM and "=" in text else f"{k}={text}")
+    return ", ".join(parts)
+
 
 def _finite_value(value: object) -> float | None:
     """Coerce *value* to a finite float, or None for anything that isn't one.
@@ -44,6 +80,9 @@ def _finite_value(value: object) -> float | None:
 
 def _verdict(reg: Mapping[str, object]) -> str:
     """Classify a metric movement as improved / regressed / unchanged.
+
+    A record with ``size_unclear`` (a cell whose interval clears 0 but not the
+    margin) reads :data:`_CHANGED_SIZE_NOT_CLEAR`.
 
     *reg* follows the :meth:`~bencher.regression.RegressionResult.to_dict`
     contract. ``regressed`` comes straight from the detector (direction- and
@@ -68,6 +107,8 @@ def _verdict(reg: Mapping[str, object]) -> str:
     """
     if reg.get("regressed"):
         return "regressed"
+    if reg.get("size_unclear"):
+        return _CHANGED_SIZE_NOT_CLEAR
     method = reg.get("method")
     if method == "absolute":
         improved = False

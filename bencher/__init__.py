@@ -1,5 +1,7 @@
 """Bencher: parameter sweeps, result collection and reports.
 
+AI agents: run ``bencher guide`` first; it says when to use bencher and when not to.
+
 Every public name loads on first use (PEP 562 ``__getattr__``), not at ``import
 bencher``. Most of the package needs numpy, xarray, param, holoviews and panel, but
 some entry points do not: :mod:`bencher.scorecard` only reads summary JSON and renders
@@ -26,6 +28,8 @@ import typing as _typing
 from typing import Any as _Any
 
 if _typing.TYPE_CHECKING:
+    __version__: str  # resolved by __getattr__ on first use
+
     from .bench_cfg import ShowMode as ShowMode
     from .bench_plot_server import BenchPlotServer as BenchPlotServer
     from .bench_report import (
@@ -44,11 +48,14 @@ if _typing.TYPE_CHECKING:
         DEFAULT_CACHE_SIZE_BYTES as DEFAULT_CACHE_SIZE_BYTES,
         BlobReachability as BlobReachability,
         CacheDirStats as CacheDirStats,
+        CacheReachability as CacheReachability,
         CacheStats as CacheStats,
         blob_reachability as blob_reachability,
+        cache_reachability as cache_reachability,
         cache_stats as cache_stats,
         clean_orphaned_blobs as clean_orphaned_blobs,
         clean_orphaned_media as clean_orphaned_media,
+        clean_unreferenced as clean_unreferenced,
         cleanup_job_media as cleanup_job_media,
         clear_all as clear_all,
         clear_media as clear_media,
@@ -264,6 +271,7 @@ if _typing.TYPE_CHECKING:
         EnumSweep as EnumSweep,
         FloatSweep as FloatSweep,
         IntSweep as IntSweep,
+        PointsSweep as PointsSweep,
         StringSweep as StringSweep,
         SweepBase as SweepBase,
         YamlSweep as YamlSweep,
@@ -314,12 +322,15 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ".cache_management": (
         "BlobReachability",
         "CacheDirStats",
+        "CacheReachability",
         "CacheStats",
         "DEFAULT_CACHE_SIZE_BYTES",
         "blob_reachability",
+        "cache_reachability",
         "cache_stats",
         "clean_orphaned_blobs",
         "clean_orphaned_media",
+        "clean_unreferenced",
         "cleanup_job_media",
         "clear_all",
         "clear_media",
@@ -467,6 +478,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "EnumSweep",
         "FloatSweep",
         "IntSweep",
+        "PointsSweep",
         "StringSweep",
         "SweepBase",
         "YamlSweep",
@@ -571,6 +583,23 @@ def __getattr__(name: str) -> _Any:
             value = getattr(importlib.import_module(".utils_rerun", __name__), name)
         except ModuleNotFoundError:
             value = _requires_rerun(name)
+    elif name == "__version__":
+        # Looked up on first use: importing importlib.metadata at module scope made a
+        # bare ``import bencher`` about six times slower. The distribution is holobench.
+        from importlib import metadata
+        from pathlib import Path
+
+        try:
+            dist = metadata.distribution("holobench")
+        except metadata.PackageNotFoundError:  # a source tree, not installed
+            value = "0+unknown"
+        else:
+            value = dist.version
+            # A checkout on sys.path can shadow another installed holobench. A regular
+            # install lists its own bencher/__init__.py; an editable one lists only a .pth.
+            own = [f for f in dist.files or () if f.as_posix() == "bencher/__init__.py"]
+            if own and Path(dist.locate_file(own[0])).resolve() != Path(__file__).resolve():
+                value = "0+unknown"
     elif not name.startswith("__"):
         # A submodule not imported yet: the eager __init__ imported nearly all of them,
         # so ``bencher.results.foo`` worked without an explicit import.
@@ -587,7 +616,7 @@ def __getattr__(name: str) -> _Any:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *__all__})
+    return sorted({*globals(), *__all__, "__version__"})
 
 
 # ``run`` and ``sprt`` are functions with the same names as the submodules that define

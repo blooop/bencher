@@ -421,3 +421,149 @@ class TestSamplingContext(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("optuna", "plotting"),
+    [
+        (False, True),
+        # optuna added to a light install: the optimise step still writes report panes.
+        (True, False),
+    ],
+)
+def test_optimise_without_optuna_stops_before_the_first_sample(monkeypatch, optuna, plotting):
+    import bencher as bn
+    from bencher import optional_deps
+
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", optuna)
+    monkeypatch.setattr(optional_deps, "PLOTTING_INSTALLED", plotting)
+    sampled = []
+
+    class _Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            sampled.append(self.x)
+            self.y = self.x
+
+    with pytest.raises(optional_deps.FullInstallRequiredError, match="optimise=0"):
+        bn.run(_Cfg, optimise=3, show=False, cache_samples=False)
+    assert sampled == []
+
+
+def test_run_says_it_returns_the_benches():
+    # bn.run returns what each bench function returns: a Bench, not a BenchCfg.
+    import bencher as bn
+    from bencher.bench_runner import BenchRunner
+
+    for fn in (bn.run, BenchRunner.run):
+        assert "list[Bench]" in str(fn.__annotations__["return"]), fn
+        assert "list[Bench]:" in (fn.__doc__ or ""), fn
+        assert "BenchCfg]" not in (fn.__doc__ or ""), fn
+
+
+def test_optimise_without_optuna_closes_the_bench_of_a_sweep_instance(monkeypatch):
+    """The early error comes before the try/finally that closes the bench: close it too."""
+    import bencher as bn
+    from bencher import optional_deps
+
+    monkeypatch.setattr(optional_deps, "OPTUNA_INSTALLED", False)
+    closed = []
+    real_close = bn.Bench.close
+
+    def _close(self):
+        closed.append(self)
+        real_close(self)
+
+    monkeypatch.setattr(bn.Bench, "close", _close)
+
+    class _Cfg(bn.ParametrizedSweep):
+        x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+        y = bn.ResultFloat()
+
+        def benchmark(self):
+            self.y = self.x
+
+    with pytest.raises(optional_deps.FullInstallRequiredError):
+        bn.run(_Cfg(), optimise=3, show=False, cache_samples=False)
+    assert len(closed) == 1
+
+
+class _MinimizeX(bn.ParametrizedSweep):
+    """Module level, so the sample cache can pickle it."""
+
+    x = bn.FloatSweep(default=0.0, bounds=(0.0, 1.0), samples=2)
+    y = bn.ResultFloat(direction=bn.OptDir.minimize)
+
+    def benchmark(self):
+        self.y = self.x
+
+
+def test_optimise_plots_every_result_when_render_warnings_are_errors(monkeypatch):
+    """Under `-W error` a failed optuna plot still raises, but only after every result's turn."""
+    import bencher as bn
+    from bencher.results.bench_result import BenchResult
+    from bencher.results.render_failure import RenderFailedWarning
+
+    benches = []
+
+    def _two_sweeps(run_cfg=None):
+        bench = _MinimizeX().to_bench(run_cfg)
+        bench.plot_sweep("first")
+        bench.plot_sweep("second")
+        benches.append(bench)
+        return bench
+
+    calls = []
+
+    def _failing_optuna_plots(self, *_args, **_kwargs):
+        calls.append(self)
+        raise RuntimeError("synthetic optuna plot failure")
+
+    monkeypatch.setattr(BenchResult, "to_optuna_plots", _failing_optuna_plots)
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="synthetic optuna plot failure"),
+    ):
+        bn.run(_two_sweeps, optimise=2, show=False, cache_samples=False)
+    assert len(benches[0].results) >= 2
+    assert calls == benches[0].results, "every result must still get its optuna plots"
+
+
+def test_optimise_keeps_the_good_optuna_plots_of_a_result_when_render_warnings_are_errors(
+    monkeypatch,
+):
+    """A failed plot inside to_optuna_plots must not cost the result its other plots."""
+    import optuna.visualization
+
+    import bencher as bn
+    from bencher.results.bench_result import BenchResult
+    from bencher.results.render_failure import RenderFailedWarning
+
+    def _one_sweep(run_cfg=None):
+        bench = _MinimizeX().to_bench(run_cfg)
+        bench.plot_sweep("only")
+        return bench
+
+    def _failing_history(*_args, **_kwargs):
+        raise ValueError("synthetic history failure")
+
+    raised = []
+    real_optuna_plots = BenchResult.to_optuna_plots
+
+    def _spy_optuna_plots(self, *args, **kwargs):
+        try:
+            return real_optuna_plots(self, *args, **kwargs)
+        except BaseException as exc:
+            raised.append(exc)
+            raise
+
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    monkeypatch.setattr(BenchResult, "to_optuna_plots", _spy_optuna_plots)
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="synthetic history failure"),
+    ):
+        bn.run(_one_sweep, optimise=2, show=False, cache_samples=False)
+    assert raised == [], "to_optuna_plots must return its plots and hold the failure"

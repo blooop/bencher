@@ -10,9 +10,10 @@ import time
 from contextlib import AbstractContextManager, suppress
 from typing import TYPE_CHECKING, Any
 
-from bencher.bench_cfg import BenchCfg, BenchRunCfg, ShowMode, normalize_show
+from bencher.bench_cfg import BenchRunCfg, ShowMode, normalize_show
 from bencher.launch_env import show_disabled_by_env
-from bencher.results.render_failure import report_render_failure
+from bencher.optional_deps import PLOTTING_INSTALLED
+from bencher.results.render_failure import held_render_failures
 from bencher.utils import UNSET
 from bencher.variables.parametrised_sweep import ParametrizedSweep
 
@@ -91,7 +92,7 @@ def run(
     report_directory: str | None = None,
     publication: PublicationTarget | None = None,
     **kwargs: Any,
-) -> list[BenchCfg]:
+) -> list[Bench]:
     """Run a benchmark target with sensible defaults.
 
     ``report_directory`` opts into complete execution export below that root;
@@ -159,9 +160,14 @@ def run(
         **kwargs: Deprecated ``level`` and ``cache_results`` aliases.
 
     Returns:
-        list[BenchCfg]: A list of benchmark configuration objects with results.
+        list[Bench]: The Bench of each benchmark that ran; ``bench.results`` holds its
+        results.
     """
-    from bencher.bench_runner import BenchRunner, _resolve_cache_samples
+    from bencher.bench_runner import (
+        BenchRunner,
+        _resolve_cache_samples,
+        _show_after_run,
+    )
     from bencher.utils import normalize_subsampling_divisions_kwargs
 
     subsampling_divisions, max_subsampling_divisions, _ = normalize_subsampling_divisions_kwargs(
@@ -201,6 +207,19 @@ def run(
 
     # Wrap target to add optimisation analysis from sweep results
     if optimise > 0:
+        from bencher import optional_deps
+
+        # The optimise step adds its plots to the report, so it needs panel too.
+        if not (optional_deps.OPTUNA_INSTALLED and optional_deps.PLOTTING_INSTALLED):
+            # Raise here, before any sample: after the sweep the samples would be lost.
+            if bench_to_close is not None:
+                bench_to_close.close()
+            raise optional_deps.FullInstallRequiredError(
+                f"bencher: optimise={optimise} needs optuna and the report packages, and "
+                f"they need `{optional_deps.FULL_INSTALL_COMMAND}`. Nothing was sampled. "
+                "To run on this light install, use optimise=0.",
+                name="optuna" if not optional_deps.OPTUNA_INSTALLED else "panel",
+            )
         _original_target = target
 
         def _with_optimise(run_cfg: BenchRunCfg | None = None) -> Bench:
@@ -217,11 +236,13 @@ def run(
                     )
                 )
             elif bench.results:
-                for res in bench.results:
-                    try:
-                        bench.report.append_to_result(res, res.to_optuna_plots())
-                    except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
-                        bench.report.append(report_render_failure("Optuna plot generation", exc))
+                # Held, so that under `-W error` a failed result does not stop the later ones.
+                with held_render_failures() as failures:
+                    for res in bench.results:
+                        try:
+                            bench.report.append_to_result(res, res.to_optuna_plots())
+                        except Exception as exc:  # noqa: BLE001 - a failed plot shows as a pane, not a crash
+                            bench.report.append(failures.report("Optuna plot generation", exc))
             return bench
 
         _with_optimise.__name__ = getattr(_original_target, "__name__", "optimised")
@@ -253,10 +274,15 @@ def run(
             # Wrap only the sampling phase so __exit__ runs before the server starts.
             # save/publish happen inside br.run(show=False, ...) and therefore execute
             # while the context is still active.
-            with sampling_context:
-                results = br.run(show=False, **_run_kwargs)
+            show_token = _show_after_run.set(show)
+            try:
+                with sampling_context:
+                    results = br.run(show=False, **_run_kwargs)
+            finally:
+                _show_after_run.reset(show_token)
             # Context has exited — resources are released. Now display the report.
-            if show_mode is not ShowMode.NONE:
+            # A light install has no report to show: br.run logged that and went on.
+            if show_mode is not ShowMode.NONE and PLOTTING_INSTALLED:
                 br.show(show=show, publish=publish)
     finally:
         if bench_to_close is not None:

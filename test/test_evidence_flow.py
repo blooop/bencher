@@ -157,3 +157,10 @@ def test_markdown_links_svg_by_default_and_png_on_request(written: dict) -> None
 def test_animate_flows_leaves_untagged_svg_alone() -> None:
     svg = '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill: none"/></svg>'
     assert ig.animate_flows(svg) == svg
+
+
+def test_the_report_says_it_uses_its_own_tests(written: dict) -> None:
+    # --report runs its own tests, so a cell's word can differ from comparison.json.
+    md = written["sweep-1d"].markdown
+    assert "comparison.json" in md
+    assert "its own tests" in md

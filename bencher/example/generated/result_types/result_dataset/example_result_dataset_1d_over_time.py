@@ -60,7 +60,7 @@ def example_result_dataset_1d_over_time(run_cfg: bn.BenchRunCfg | None = None) -
             result_vars=["result_ds"],
             run_cfg=run_cfg,
             time_src=base_time + timedelta(seconds=i),
-            description="Demonstrates an xarray/pandas dataset tracked with over_time=True. Dataset cells are stored as blob-store paths, so the report renders every history point as a labelled per-time grid of curves rather than only the latest run.",
+            description="Demonstrates an xarray/pandas dataset tracked with over_time=True. Dataset cells are stored as blob-store paths, so the report renders the history as a labelled per-time grid of curves rather than only the latest run. The grid shows at most max_slider_points snapshots (10 by default); set it to None to show every snapshot.",
             post_description="Each column of the grid is one time snapshot, labelled with its timestamp. The curve amplitude grows between snapshots, showing that each history point renders its own stored dataset.",
         )
 

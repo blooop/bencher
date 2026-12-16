@@ -21,6 +21,29 @@ if TYPE_CHECKING:
     from bencher.scorecard.config import ScorecardConfig
 
 
+def _rank(r: dict) -> int:
+    """2 for a regression that blocks, 1 for one on a young baseline, 0 for none."""
+    if not r.get("regressed"):
+        return 0
+    return 1 if r.get("young_baseline") else 2
+
+
+def _by_variable(results: list[dict]) -> dict[str, dict]:
+    """One regression record per variable: the first of the highest rank (:func:`_rank`).
+
+    A variable has one record for each check on the grid mean, then one for each
+    cell that regressed (``cell`` names it). A regressed cell under a clean grid
+    mean must still show as regressed, and a regression that blocks must show over
+    one on a young baseline, which only notifies.
+    """
+    out: dict[str, dict] = {}
+    for r in results:
+        current = out.get(r["variable"])
+        if current is None or _rank(r) > _rank(current):
+            out[r["variable"]] = r
+    return out
+
+
 def tag_to_name(tag: str) -> str:
     """Fallback display name for an unregistered tag (strip prefix, title-case)."""
     name = tag
@@ -59,7 +82,7 @@ def discover_summaries(reports_dir: Path, config: ScorecardConfig) -> list[dict]
         metrics = {m["variable"]: m for m in data.get("metrics", [])}
         if not metrics:
             continue
-        regressions = {r["variable"]: r for r in data.get("regressions", {}).get("results", [])}
+        regressions = _by_variable(data.get("regressions", {}).get("results", []))
         metrics, regressions = unify_metric_names(metrics, regressions, dict(config.aliases))
         category, name = _resolve(report["tag"], config)
         records.append(
@@ -94,7 +117,7 @@ def discover_summaries(reports_dir: Path, config: ScorecardConfig) -> list[dict]
             if not metrics:
                 # Nothing numeric to trend (e.g. image-only visual regression).
                 continue
-            regressions = {r["variable"]: r for r in data.get("regressions", {}).get("results", [])}
+            regressions = _by_variable(data.get("regressions", {}).get("results", []))
             metrics, regressions = unify_metric_names(metrics, regressions, dict(config.aliases))
             bench_name = data.get("bench_name") or summary_file.stem
             records.append(

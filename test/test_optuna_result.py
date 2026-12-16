@@ -1,6 +1,7 @@
 """Tests for bencher/results/optuna_result.py"""
 
 import unittest
+import warnings
 
 import numpy as np
 import optuna
@@ -358,3 +359,107 @@ class TestOptunaReportRouting(unittest.TestCase):
             assert len(bench.report.pane[i].objects) > items_before[i], (
                 f"Tab {i} should have optuna content after optimize(plot=True)"
             )
+
+
+def test_building_a_study_does_not_silence_later_user_warnings():
+    """A study build must not leave a process-wide filter that drops every UserWarning.
+
+    RenderFailedWarning is a UserWarning, so such a filter hid every later render
+    failure, also under `-W error`.
+    """
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=1))
+    res = bench.plot_sweep(
+        "test_optuna_study_filters",
+        input_vars=[BenchableObject.param.float1],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=1),
+        plot_callbacks=False,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res.bench_result_to_study(include_meta=True)
+        warnings.warn("a later user warning", UserWarning, stacklevel=1)
+    assert any("a later user warning" in str(w.message) for w in caught)
+
+
+def test_failed_optuna_plot_does_not_stop_the_later_plots_under_warnings_as_errors(monkeypatch):
+    """Under `-W error` a failed optuna plot still raises, but only after the later plots ran."""
+    import optuna.visualization
+
+    from bencher.results.render_failure import RenderFailedWarning
+
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=2))
+    res = bench.plot_sweep(
+        "test_optuna_held_failures",
+        input_vars=[BenchableObject.param.float1, BenchableObject.param.float2],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=2),
+        plot_callbacks=False,
+    )
+    calls = []
+
+    def _failing_history(*_args, **_kwargs):
+        calls.append(1)
+        raise ValueError("synthetic history failure")
+
+    # repeats=2 builds two studies, so the history plot runs once for each.
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(RenderFailedWarning, match="synthetic history failure"),
+    ):
+        res.collect_optuna_plots()
+    assert len(calls) == 2, "the plot for the second study must still run"
+
+
+def _res_with_failing_history_and_later_key_error(monkeypatch, name):
+    import optuna.visualization
+
+    from bencher.results import optuna_result
+
+    bench = BenchableObject().to_bench(bn.BenchRunCfg(repeats=1))
+    res = bench.plot_sweep(
+        name,
+        input_vars=[BenchableObject.param.float1],
+        result_vars=[BenchableObject.param.distance],
+        run_cfg=bn.BenchRunCfg(repeats=1),
+        plot_callbacks=False,
+    )
+
+    def _failing_history(*_args, **_kwargs):
+        raise ValueError("synthetic history failure")
+
+    def _failing_summary(*_args, **_kwargs):
+        raise KeyError("later study step failed")
+
+    monkeypatch.setattr(optuna.visualization, "plot_optimization_history", _failing_history)
+    monkeypatch.setattr(optuna_result, "summarise_trial", _failing_summary)
+    return res
+
+
+def test_warning_as_error_does_not_replace_a_later_optuna_error(monkeypatch):
+    """Under `-W error` the held plot failure must not replace an error that escapes the study."""
+    from bencher.results.render_failure import RenderFailedWarning
+
+    res = _res_with_failing_history_and_later_key_error(monkeypatch, "test_optuna_err_as_error")
+    with (
+        warnings.catch_warnings(action="error", category=RenderFailedWarning),
+        pytest.raises(KeyError, match="later study step failed"),
+    ):
+        res.to_optuna_plots()
+
+
+def test_later_optuna_error_still_emits_the_held_warning(monkeypatch):
+    """An error that escapes the study still lets the held plot failure warn once."""
+    from bencher.results.render_failure import RenderFailedWarning
+
+    res = _res_with_failing_history_and_later_key_error(monkeypatch, "test_optuna_err_warns")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(KeyError, match="later study step failed"):
+            res.to_optuna_plots()
+    render_warnings = [w for w in caught if issubclass(w.category, RenderFailedWarning)]
+    assert len(render_warnings) == 1
+    message = str(render_warnings[0].message)
+    assert "_failing_history" in message
+    assert "synthetic history failure" in message

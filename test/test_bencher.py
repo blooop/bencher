@@ -11,7 +11,6 @@ from pathlib import Path
 from shutil import rmtree
 
 import pytest
-from diskcache import Cache
 from hypothesis import given, settings, strategies as st
 
 from bencher import Bench, BenchCfg, BenchRunCfg
@@ -61,11 +60,6 @@ def clear_autofig_folder() -> None:
 
 # at the beginning of the test delete all the figures in the autofig folder.  At the end of the test they should be replaced with pixel perfect figures.  If the git repo is dirty at the end of the tests then CI will fail.
 clear_autofig_folder()
-
-# at the beginning of the tests clear the cache that checks for unique names
-with Cache("unique_names") as c:
-    c.clear()
-
 
 # define a set of input variables that are used across multiple tests.  These configurations are
 input_var_cat_permutations = [
@@ -233,62 +227,6 @@ class TestBencher(unittest.TestCase):
                 use_optuna=True,
             ),
         )
-
-    @pytest.mark.skip(
-        reason="name collisions across input permutations; see plans/05-test-coverage.md task 4"
-    )
-    @settings(deadline=10000)
-    @given(
-        input_vars=st.sampled_from(input_var_cat_permutations),
-        result_vars=st.sampled_from(result_var_permutations),
-        repeats=st.sampled_from([2]),
-        # TODO: sampling repeats from 1 and 2 fails at the moment.
-        over_time=st.booleans(),
-    )
-    def test_unique_file_names(self, input_vars, result_vars, repeats, over_time):
-        """This tests that every single plot has a unique but meaningful (not just a hash) name."""
-        bench = self.create_bench()
-        if over_time:
-            for i in range(3):
-                bench_cfg = bench.plot_sweep(
-                    title="test_unique_filenames",
-                    input_vars=input_vars,
-                    result_vars=result_vars,
-                    run_cfg=BenchRunCfg(
-                        repeats=2,
-                        over_time=True,
-                        clear_history=i == 0,
-                        print_pandas=False,
-                        auto_plot=False,
-                    ),
-                    time_src=datetime(
-                        1970, 1, i + 1
-                    ),  # repeatable time so outputs are same at the pixel level
-                )
-
-        else:
-            bench_cfg = bench.plot_sweep(
-                title="test_unique_filenames",
-                input_vars=input_vars,
-                result_vars=result_vars,
-                run_cfg=BenchRunCfg(
-                    repeats=repeats,
-                    over_time=False,
-                    auto_plot=False,
-                ),
-            )
-
-        bench_cfg.raise_duplicate_exception = False
-        with Cache("unique_names") as name_cache:
-            bench_repr = bench_cfg.__repr__()
-            plots = bench_cfg.to_auto_plots()
-            for p in plots:
-                if p.name is not None and p.name in name_cache:
-                    self.fail(
-                        f"this name already exists: \n\n\nA:{p.name}\n\n\nreprA:{bench_cfg.__repr__()}\n\n\nB:{name_cache[p.name]}",
-                    )
-                name_cache[p.name] = bench_cfg.__repr__()
-            name_cache[bench_repr] = True
 
     @settings(deadline=10000)
     @given(

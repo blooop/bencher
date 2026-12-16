@@ -28,6 +28,8 @@ class TestResultCollector(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def test_init_default_cache_size(self):
         """Test default cache size is set."""
@@ -321,9 +323,8 @@ class TestCacheReuse(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
-
-    def tearDown(self):
-        self.collector.close_caches()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def test_benchmark_cache_reused_across_cache_results_calls(self):
         """The same Cache instance should be returned on repeated access."""
@@ -411,13 +412,14 @@ class TestCacheOperations(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
         # Use temp directories for cache to avoid polluting real cache
         self.temp_dir = tempfile.mkdtemp()
         self.original_cache_dir = "cachedir/benchmark_inputs"
         self.original_history_dir = "cachedir/history"
 
     def tearDown(self):
-        self.collector.close_caches()
         # Clean up temp directory
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
@@ -521,6 +523,8 @@ class TestMaxTimeEvents(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def _make_over_time_dataset(self, n_slices):
         """Create a dataset with n over_time slices."""
@@ -618,6 +622,8 @@ class TestPerVariableMaxTimeEvents(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
         # Nulling a media entry deletes the file it names, so the fake media paths
         # point into a private directory rather than the shared /tmp.
         self.media_dir = tempfile.mkdtemp()
@@ -788,6 +794,68 @@ class TestPerVariableMaxTimeEvents(unittest.TestCase):
         assert media_vals[3] == f"{self.media_dir}/file_8.rrd"
         assert media_vals[4] == f"{self.media_dir}/file_9.rrd"
 
+    def test_global_trim_deletes_media_of_dropped_events(self):
+        """The run-level max_time_events trim deletes the media files it drops.
+
+        Before, only the per-variable limit deleted files. A media var with no
+        limit of its own, or a limit at or above the run-level one, kept every
+        file the trim dropped, so the cache dir grew on every run.
+        """
+        from bencher.variables.results import ResultFloat, ResultImage
+
+        paths = []
+        for i in range(5):
+            p = Path(self.media_dir, f"file_{i}.rrd")
+            p.write_bytes(b"data")
+            paths.append(p)
+        dataset = self._make_mixed_dataset(5)
+
+        rv_metric = ResultFloat(doc="metric")
+        rv_metric.name = "metric"
+        rv_media = ResultImage(doc="media")
+        rv_media.name = "media"
+
+        result = self.collector.load_history_cache(
+            dataset,
+            f"global-delete-{uuid.uuid4()}",
+            clear_history=False,
+            max_time_events=2,
+            result_vars=[rv_metric, rv_media],
+        )
+
+        assert list(result["media"].values[0]) == [str(paths[3]), str(paths[4])]
+        assert [p.exists() for p in paths] == [False, False, False, True, True]
+
+    def test_global_trim_keeps_a_file_a_kept_event_still_names(self):
+        """A dropped event's file stays when a kept event names the same file."""
+        from bencher.variables.results import ResultImage
+
+        shared = Path(self.media_dir, "shared.png")
+        shared.write_bytes(b"data")
+        dropped = Path(self.media_dir, "dropped.png")
+        dropped.write_bytes(b"data")
+        cells = [str(dropped), str(shared), str(shared)]
+        dataset = xr.concat(
+            [
+                xr.Dataset({"media": (["x", "over_time"], np.array([[c]], dtype=object))})
+                for c in cells
+            ],
+            "over_time",
+        )
+        rv_media = ResultImage(doc="media")
+        rv_media.name = "media"
+
+        self.collector.load_history_cache(
+            dataset,
+            f"global-shared-{uuid.uuid4()}",
+            clear_history=False,
+            max_time_events=1,
+            result_vars=[rv_media],
+        )
+
+        assert shared.exists()
+        assert not dropped.exists()
+
     def test_per_variable_no_limit_unaffected(self):
         """Variables without max_time_events should not be touched."""
         from bencher.variables.results import ResultFloat
@@ -873,6 +941,8 @@ class TestDTypeIncompatibleHistory(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def test_datetime_then_string_over_time_no_crash(self):
         """Switching from datetime to string over_time coords should not crash."""
@@ -928,6 +998,8 @@ class TestStaleCacheRecovery(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def test_attribute_error_on_deserialize_discards_entry(self):
         """A stale cache entry that raises AttributeError should be discarded gracefully."""
@@ -983,6 +1055,8 @@ class TestLazyCartesianProduct(unittest.TestCase):
 
     def setUp(self):
         self.collector = ResultCollector()
+        # Close the caches a test opens, so no sqlite connection outlives the test.
+        self.addCleanup(self.collector.close_caches)
 
     def _make_bench_cfg(self, n_theta_samples=3, repeats=2):
         instance = ExampleBenchCfg()

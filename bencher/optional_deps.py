@@ -128,5 +128,7 @@ else:
     go = _import_or_stand_in("plotly.graph_objs")
     optuna = _import_or_stand_in("optuna")
 
+#: True when Optuna is installed, so ``bn.run(..., optimise=N)`` can search.
+OPTUNA_INSTALLED = not isinstance(optuna, _MissingModule)
 #: True when HoloViews and Panel are installed, so bencher can build and show reports.
 PLOTTING_INSTALLED = not isinstance(hv, _MissingModule) and not isinstance(pn, _MissingModule)

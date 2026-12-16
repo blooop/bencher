@@ -124,6 +124,35 @@ def hash_sha1(var: Any) -> str:
     ).hexdigest()
 
 
+# numpy scalar kinds whose ``.item()`` is the same value as a Python scalar.
+# datetime64 and timedelta64 are left out: their ``.item()`` can be an int of
+# nanoseconds, which is not the same value.
+_PLAIN_SCALAR_NUMPY_TYPES = (np.bool_, np.number, np.str_, np.bytes_)
+
+
+def plain_scalar(value: Any) -> Any:
+    """Return a numpy scalar as its Python twin; return any other value unchanged.
+
+    ``np.float64(0.3)`` becomes ``0.3`` and ``np.int64(2)`` becomes ``2``, so they
+    give the same text, and so the same hash, as the Python value.
+    """
+    # np.timedelta64 is an np.number subclass, so it must be left out by name.
+    if isinstance(value, _PLAIN_SCALAR_NUMPY_TYPES) and not isinstance(value, np.timedelta64):
+        return value.item()
+    return value
+
+
+def sample_cache_key(inputs: dict[str, Any], tag: str) -> str:
+    """Return the per-sample cache key of a worker call.
+
+    The key is the hash of the sorted inputs and the tag. A numpy scalar input is
+    hashed as its Python twin, so a grid (which gives ``np.float64``) and a points
+    sweep or an optimizer (which give ``float``) share entries for one value. A
+    plain Python input keeps the key it had before numpy scalars were normalised.
+    """
+    return hash_sha1(([(k, plain_scalar(v)) for k, v in sorted(inputs.items())], tag))
+
+
 def capitalise_words(message: str) -> str:
     """Given a string of lowercase words, capitalise them.
 

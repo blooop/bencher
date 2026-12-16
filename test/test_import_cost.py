@@ -161,3 +161,15 @@ def test_writing_a_video_with_no_frames_does_not_import_moviepy() -> None:
         "(~0.2s, and all of IPython behind it). Import it under the `if` that "
         "actually encodes."
     )
+
+
+def test_import_bencher_does_not_load_importlib_metadata() -> None:
+    """``bencher.__version__`` is looked up on first use, not at import.
+
+    ``importlib.metadata`` scans every installed distribution's metadata and pulls in
+    the ``email`` parser; at import time it made a bare ``import bencher`` about six
+    times slower (~7ms to ~45ms) for a value few callers read.
+    """
+    probe = "import sys, bencher; print('importlib.metadata' in sys.modules)"
+    proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    assert proc.stdout.strip() == "False"

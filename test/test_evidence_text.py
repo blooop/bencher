@@ -429,7 +429,7 @@ def test_labels_that_collide_draw_diff_bars_with_distinct_labels():
 def test_many_categories_get_a_table():
     md = bn.evidence_markdown(_rig(0.3, ("robot",)), _rig(0.2, ("robot",)))
     _no_image(md)
-    assert "| robot | before | after | change | 95% CI |" in md
+    assert "| robot | before | after | change | 95% CI (this row alone) |" in md
     assert len(re.findall(r"^\| r\d\d \|", md, re.MULTILINE)) == 31
     assert len(_csv(md, "cost")) == 32
 

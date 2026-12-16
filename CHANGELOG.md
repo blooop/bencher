@@ -5,6 +5,195 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-16
+
+### Added
+- **`bencher guide`** prints a short guide for AI agents (`bencher/AGENT_GUIDE.md`):
+  when to use bencher and how to read its text output. The docs serve it as `llms.txt`.
+- **Regression detection checks each cell of the input grid**, as well as the grid mean.
+  A large move in one cell barely moves the mean.
+- The word **"changed, size not clear"**: the interval of a cell clears 0 on the bad
+  side and reaches past the margin, but its mean does not clear the margin. (A cell
+  whose whole interval lies between 0 and the margin is not listed.) The summary lists the cell, and
+  `RegressionReport.size_unclear_cells` holds it (`size_unclear: true` in JSON). It is
+  not a regression and never fails a run.
+- **`bencher compare` and `bencher ab` judge each cell of the input grid.** Each metric
+  gets `cells` (one record per cell: `inputs`, `n_baseline`, `n_candidate`,
+  `baseline_mean`, `mean_diff`, `change_percent`, `ci_low`, `ci_high`, `ci_level`,
+  `noise`, `verdict`) and the counts `cells_total`, `cells_regressed`, `cells_improved`,
+  `cells_size_unclear` and `cells_not_judged`. `summary` gets the key
+  `changed, size not clear`.
+- `evidence.md` has a line for the worst cell of each metric, with its interval.
+- **`bn.PointsSweep(points)`** sweeps a list of points that you choose (one dict of
+  inputs per point), not a grid. It is one dimension, `point`; each input is a
+  coordinate along it. The worker and the sample cache get the real inputs. A cell of a
+  points sweep is written as its label (`inflation=0.3, speed=0.5`). Units come from the
+  worker's inputs; there is no `units=` argument.
+- `over_time` histories take points sweeps. A run with a changed points list joins the
+  same history; a point that a run did not measure is empty (NaN) in that run.
+  Regression detection takes the mean over the points that every run measured, and
+  judges each point on the runs that hold it.
+- `bencher compare` of two points results uses the points that both sides measured and
+  lists the others in `unpaired.points`. With no shared point, or a grid on one side and
+  a points list on the other, the metric's `verdict` is `not comparable`, with a
+  `reason`; `summary` and the first line of `evidence.md` count it.
+- **`bn.BenchResult.from_dataframe(df, input_vars, result_vars)`** makes a result from
+  samples measured outside bencher. Rows with equal inputs are repeats of one point.
+  `bencher compare`, claims and the report accept it. It compares with a points sweep,
+  not with a grid sweep.
+- **`OptimizeResult.result`** holds every sample that an `optimize` search ran, as a
+  points result that you can save, compare and report.
+- Warm start (`optimize(warm_start=True)`, the default) also seeds the study from
+  points results, such as an earlier `opt.result`.
+- **A precision line after each sweep.** bencher logs one INFO line per result variable:
+  the samples per cell, and the change in the median cell that the repeat noise hides
+  ("plan for about twice that to find a change"). `result_to_dict` and `result_to_json`
+  give the same numbers under `precision`, with `missing_samples` (samples that are
+  NaN in cells that ran).
+- `bencher.__version__` gives the installed `holobench` version (`0+unknown` in a
+  source tree that is not installed, or that shadows another installed copy). bencher
+  reads it on first use, so
+  `import bencher` stays fast.
+- `Bench.plot_sweep(repeats=)` sets the repeats of one sweep. It overrides
+  `run_cfg.repeats`, also the count that `bn.run` or `BenchRunner` set for a level;
+  the caller's `run_cfg` keeps its own value.
+
+### Changed
+- `bencher --help` lists every command, `guide`, `ab` and `compare` included.
+- The API docs no longer list private names (names that start with `_`).
+- `RegressionReport.results` gets one more record for each cell that regressed or
+  changed by a size that is not clear, with `cell` set to its inputs.
+  `regressed_variables` includes the regressed cell records.
+- `regression_fail=True` fails the run when one cell regresses, even when the grid mean
+  does not.
+- The summary names a regressed cell: `cost @ obj=mug, speed=2: +14.72% change (...)`.
+- A cell counts only when its move clears the cell's noise, at a Bonferroni level over
+  the cells. The noise is the larger of the repeat noise and the noise between runs once
+  3 or more earlier runs hold the cell. With fewer runs, the cell's `details` say
+  "repeat noise only", and an offset between runs can then alarm. A cell with one
+  sample on each side is not judged; the grid-mean record's `details` give the count.
+- Every cell label has one format: `name=value`, numbers to 6 significant digits
+  (`speed=2`), strings with no quotes.
+- The scorecard keeps one record per variable: the first regression that blocks, else
+  the first on a young baseline, else the first record. So a regressed cell shows under a
+  clean grid mean, and a regression that blocks shows over one that only notifies.
+- **Per-sample log lines are DEBUG, not INFO.** The job id, each input, each result
+  value and each sample-cache hit or miss now log at DEBUG. At INFO a sweep logs its
+  per-sweep summaries only (sampling, call counts, cache size), so the line count no
+  longer grows with the number of samples: one sweep of 800 samples wrote about 6,500
+  lines. To see the per-sample lines again, set the `bencher` logger to DEBUG:
+  `logging.getLogger("bencher").setLevel(logging.DEBUG)`. A handler with its own
+  level (for example INFO) must also be set to DEBUG, or it drops those lines.
+- `print_bench_inputs` and `print_bench_results` log at DEBUG too, so at INFO they
+  show nothing.
+
+### Removed
+- **Breaking:** the `raise_duplicate_exception` parameter of `BenchRunCfg` and
+  `BenchCfg`. No code read it, so it never changed what a run did. A call that passes
+  it now raises `TypeError: BenchRunCfg.__init__() got an unexpected keyword argument
+  'raise_duplicate_exception'` (or the same for `BenchCfg`). Remove the argument.
+- The skipped test `test_unique_file_names`, which could not pass.
+- A metric's `verdict` is `regressed` when its grid mean or any cell regressed; else
+  `changed, size not clear`; else `improved` when the mean or any cell improved; else
+  `unchanged`. `regressed` is `verdict == "regressed"`.
+- The first line of `evidence.md` counts metrics and cells apart and names the margin:
+  `**bencher A/B:** metrics: 0 improved, 1 regressed, 0 unchanged; cells: 1 of 20
+  regressed; margin ±10% — baseline ... → candidate ...`.
+- A compare has one run on each side, so a cell's interval uses the repeat noise only,
+  and the cell says so (`noise: "repeat noise only"`).
+- The per-category table in `evidence.md` says that its 95% interval is for one row
+  alone. The `--report` page says that it runs its own tests, so a verdict there can
+  differ from `--json`.
+- Warm start logs a warning when a result that records the study targets gives no
+  trial, and when it skips samples outside the search space. The NaN warning says how
+  many samples it keeps out. `bench_results_to_optuna_trials` keeps its signature.
+
+### Fixed
+- **The run-level `max_time_events` trim deletes the media files of the events it
+  drops**, unless a kept event still names them. Before, only the per-variable limit
+  deleted files, so an `over_time` cache dir grew on every run.
+- **Blob GC works when the bench classes do not import.** `clean_orphaned_blobs()`
+  unpickled each stored result, and a class that did not import (a cache dir restored
+  on a machine without the bench module) made the root unreadable, so GC deleted
+  nothing. The scan now puts a stand-in in place of a missing class. The stand-in keeps
+  the pickled state and runs no code of its own. The scan still unpickles, so use it
+  only on a cache dir that you trust.
+- **`bn.clean_unreferenced(cachedir, dry_run=...)`** deletes the media files (`img/`,
+  `vid/`, `rrd/`, `generic/`) and the blobs that no record in the history, the cached
+  results or the sample cache names. Use it on a cache dir that a CI job saves and
+  restores. Unlike `clean_orphaned_media()`, it keeps a media file that only the
+  history names. An unreadable record makes it delete nothing.
+- **`Bench.close()` closes the result-collector caches when the sample-cache close
+  raises.** Before, the error left both collector caches open. Now every cache closes,
+  and the first error propagates, with a later error as a note on it.
+- **An optuna study no longer silences every later `UserWarning`.** Building a study
+  added a process-wide filter that ignored all `UserWarning`s, so after the first
+  optuna plot or `optimize()` every `RenderFailedWarning` was dropped, also under
+  `-W error`. The filter now covers only the call that needs it.
+- **Under `-W error`, one failed plot no longer stops the later plots** in four more
+  loops: the regression overlays, the optuna plots of each result in
+  `bn.run(..., optimise=N)` and in `Bench.optimize()`, and the optuna plots of each study. Each loop now holds the
+  `RenderFailedWarning`, finishes, and then emits it, as `plot()` and `to_auto()` do.
+- **Under `-W error`, `to_auto_plots` reports every render failure.** A failed
+  `extra_panels` entry and a failed plot plugin used to give only the plugin warning,
+  and the report stopped there. The nested `to_auto` calls now hold their failures with
+  the report's own, so the whole report builds first. Then the first failure raises,
+  and each later one is a note on it. The same holds for rendering code that runs
+  inside `plot()` callbacks and inside the optuna step of `bn.run(..., optimise=N)`:
+  a failed plot there no longer costs the other plots of that callback or result. Without `-W error`, every failure warns, and the
+  warning points at the caller's line.
+- `bn.run` and `BenchRunner.run` say that they return `list[Bench]`, not `list[BenchCfg]`.
+- **A grid and a points sweep share sample-cache entries.** The per-sample cache key
+  is the hash of the text of the inputs, and a `FloatSweep` grid gives the worker
+  `np.float64(0.3)` where a `PointsSweep` or an optimizer gives `0.3`. The two texts
+  differ, so a points sweep over values that a grid had run missed the cache. The key
+  now hashes a numpy scalar (float, int, bool, string) as its Python twin. `1`, `1.0`
+  and `True` stay three keys, as before. A key of plain Python inputs does not change.
+  **One cache miss:** samples cached by a `FloatSweep` grid, or by any grid with a
+  numpy-typed input, run again one time, and their cached media move to the new key.
+- **Warm start no longer seeds a study with samples measured under other constants or
+  another tag.** A study at `offset=50` took the samples of a study at `offset=0` and
+  reported a best value of 0.2, where every design it can measure reads 50.2 or more. A
+  sample now seeds a study only when its constant inputs and its tag equal the study's.
+  An input that one side holds constant and the other sweeps counts when the sample's
+  value equals the constant. A constant that only one side records is unknown, so the
+  sample is left out. One log line says how many samples were left out, and why. The
+  samples result of an `optimize` records the study's constants and tag for this check.
+- **Warm start into an aggregating study (`aggregate=` or `repeats > 1`) no longer seeds
+  one trial per raw sample.** Each per-seed sample was a trial with `seed` and `repeat`
+  as params, so `best_value` read one seed (-10) where the best mean over the seeds is
+  0, and `best_params` held `seed` and `repeat`. A design now seeds the study only as a
+  complete group (every aggregated value at every repeat, once each), as one trial with
+  the study's own `agg_fn` over the group. The sample-cache warm start had the same
+  defect, on `main` too, and gets the same rule. A seed's params are the searched inputs
+  only, so `best_params` never holds `repeat`, a time value or an aggregated input. The
+  `plot_pareto_front` warning about warm seeds stamped as aggregates is gone: the stamp
+  is now true.
+- **Warm start no longer drops every sample of a result when one sample is outside the
+  study's search space.** A study over `x` in `[0.25, 1]` after a sweep over `[-1, 1]`
+  failed on the sample at `x=-1` and took no seed, where the samples at `x=0.5` and
+  `x=1` are designs it measures. A sample outside the study's bounds, off its integer
+  grid or outside its choices is now left out alone, and the log line counts it.
+- **A light install no longer loses a sweep's samples.** `bn.run` (default `show`)
+  skips the HTML report with one log line and returns the results. A run that asks to
+  save, publish or export the report (`save=True`, `publish=True`, `report_directory`,
+  `publication`, `BENCHER_REPORT_DIR`) stops with `FullInstallRequiredError` before the
+  first sample, not after the sweep. A `Publisher` object is not a reason to stop: its
+  errors are logged and the run goes on, as before. `grouped=True` has no report to lay
+  out on a light install, so it no longer stops the run.
+- **`over_time` regression detection works on a light install.** From the fifth run the
+  `adaptive` method imported scipy after the sweep and raised. Now, without scipy, it
+  skips only its drift test (the details say `drift=not checked`) and still runs its
+  step test, and a warning before the sweep says so.
+- **An `optimise` run on a light install stops before the first sample**, with
+  `FullInstallRequiredError` and a hint to use `optimise=0`; before, it sampled the
+  whole sweep and then raised. This holds with `optuna` added to a light install too,
+  because the optimise step also writes to the report.
+- `RerunResult.to_rerun` no longer raises `FileNotFoundError` for a bench name with a
+  `/`. The `.rrd` file name now comes from the bench name mapped the same way as the
+  rerun application ID, so a `/` or `..` in the name can no longer nest the path or
+  write outside `cachedir/rrd`.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added

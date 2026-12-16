@@ -24,6 +24,7 @@ from bencher.optuna_conversions import (
     sweep_var_to_suggest,
 )
 from bencher.results.optuna_result import _time_snapshot_to_float
+from bencher.results.render_failure import held_render_failures
 from bencher.variables.inputs import BoolSweep, EnumSweep, FloatSweep, IntSweep, StringSweep
 from bencher.variables.time import TimeSnapshot
 
@@ -338,7 +339,8 @@ class TestAppendSafe(unittest.TestCase):
             warnings.catch_warnings(record=True),
         ):
             warnings.simplefilter("always")
-            append_fn(row, plot_fn)
+            with held_render_failures() as failures:
+                append_fn(row, plot_fn, failures=failures)
         return row, "\n".join(captured.output)
 
     def test_expected_failure_appends_pane(self):
@@ -364,14 +366,16 @@ class TestAppendSafe(unittest.TestCase):
                     warnings.catch_warnings(record=True),
                 ):
                     warnings.simplefilter("always")
-                    _append_safe_sized(row, plot_fn, 400)
+                    with held_render_failures() as failures:
+                        _append_safe_sized(row, plot_fn, 400, failures=failures)
                 assert len(row) == 1
                 assert plot_fn.__name__ in row[0].object
 
     def test_successful_plot_is_appended_unchanged(self):
         row = pn.Row()
         marker = pn.pane.Markdown("ok")
-        _append_safe(row, lambda: marker)
+        with held_render_failures() as failures:
+            _append_safe(row, lambda: marker, failures=failures)
         assert marker is row[0]
 
 

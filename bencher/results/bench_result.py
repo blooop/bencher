@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import warnings
 from typing import TYPE_CHECKING, Any
 
 from bencher.optional_deps import pn
@@ -13,7 +12,7 @@ from bencher.results.composable_container.composable_container_base import (
 from bencher.results.composable_container.composable_container_panel import (
     ComposableContainerPanel,
 )
-from bencher.results.render_failure import report_render_failure
+from bencher.results.render_failure import HeldRenderFailures, held_render_failures
 
 try:
     from bencher.results.rerun_result import RerunResult
@@ -70,6 +69,7 @@ if TYPE_CHECKING:
     # module's own import chain pulls in.
     from collections.abc import Callable, Sequence
 
+    import pandas as pd
     from param import Parameter
 
     from bencher.bench_cfg import BenchCfg
@@ -95,9 +95,13 @@ def _says_nothing_to_show(panes: pn.layout.ListPanel) -> bool:
 
 def _callback_name(cb: Callable) -> str:
     """A readable name for a plot callback, also when ``add_plot_callback`` wrapped it in a partial."""
+    # The object's own __name__ first, then the wrapped function's. repr() only as
+    # the fallback: a getattr default is evaluated first, and a __repr__ that
+    # raises would then escape the failure handler that calls this.
+    name = getattr(cb, "__name__", None)
+    if isinstance(name, str):
+        return name
     func = getattr(cb, "func", cb)
-    # repr() only as the fallback: a getattr default is evaluated first, and a
-    # __repr__ that raises would then escape the failure handler that calls this.
     name = getattr(func, "__name__", None)
     return name if isinstance(name, str) else repr(func)
 
@@ -159,6 +163,44 @@ class BenchResult(
         self.n_attempted: int = 0
         self.collected_identity: SweepIdentity | None = None
         self.collected_series: str | None = None
+
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        input_vars: list[str],
+        result_vars: list[str | Parameter],
+        *,
+        bench_name: str = "imported",
+        title: str | None = None,
+    ) -> BenchResult:
+        """Make a result from a table of samples that you measured outside bencher.
+
+        Each row is one sample. Rows with equal values in the ``input_vars`` columns
+        become repeats of one point, in row order; a point with fewer rows is padded
+        with NaN. The result is a points sweep (one ``point`` dim, the inputs as
+        coordinates), so ``bencher compare``, claims, ``result_to_json`` and the report
+        accept it. Compare pairs it with another points result by input values; against
+        a grid sweep each metric is "not comparable". It does not fill the sample cache and does not join a history.
+
+        Args:
+            df: one row per sample.
+            input_vars: the names of the input columns.
+            result_vars: result columns: a name (becomes a ``ResultFloat``) or a
+                ``ResultFloat`` or ``ResultBool`` whose ``name`` is the column name.
+            bench_name: the benchmark name of the result.
+            title: the title of the result; defaults to ``bench_name``.
+
+        Raises:
+            ValueError: a missing column, no rows, an empty input value, a result
+                column that is not numeric, a column named ``point``, ``repeat`` or
+                ``over_time``, or a column that is both an input and a result. The
+                message names the column.
+            TypeError: a result var that is not a ``ResultFloat`` or ``ResultBool``.
+        """
+        from bencher.results.points_result import _points_result
+
+        return _points_result(df, input_vars, result_vars, bench_name=bench_name, title=title)
 
     @property
     def n_failed(self) -> int:
@@ -329,23 +371,12 @@ class BenchResult(
         """
         if self.bench_cfg.plot_callbacks is not None:
             col = pn.Column()
-            # Hold each RenderFailedWarning until every callback has run. A filter
-            # that turns the warning into an error (``-W error``) would otherwise
-            # raise inside report_render_failure, before it builds the failure pane,
-            # and stop the callbacks after the failed one.
-            held: list[warnings.WarningMessage] = []
-            for cb in self.bench_cfg.plot_callbacks:
-                try:
-                    col.append(cb(self))
-                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        col.append(
-                            report_render_failure(f"Plot callback '{_callback_name(cb)}'", exc)
-                        )
-                    held.extend(caught)
-            for w in held:
-                warnings.warn(w.message, stacklevel=2)
+            with held_render_failures() as failures:
+                for cb in self.bench_cfg.plot_callbacks:
+                    try:
+                        col.append(cb(self))
+                    except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                        col.append(failures.report(f"Plot callback '{_callback_name(cb)}'", exc))
             return col
         return None
 
@@ -422,22 +453,25 @@ class BenchResult(
         if default_container is None:
             default_container = pn.Column
         row = EmptyContainer(default_container())
-        for plugin in get_registry().select(
-            data, include=include_names, exclude=exclude_names or None, backend=backend
-        ):
-            try:
-                row.append(plugin.render(data))
-            except Exception as exc:  # noqa: BLE001 - a failed plugin shows as a pane
-                row.append(report_render_failure(f"Plot plugin '{plugin.name}'", exc))
-        for plot_callback in extra_callbacks:
-            try:
-                row.append(plot_callback(self, override=override, **kwargs))
-            except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
-                row.append(
-                    report_render_failure(f"Plot callback '{_callback_name(plot_callback)}'", exc)
-                )
+        # Inside to_auto_plots (or another rendering loop) the failures go to its
+        # holder, and it releases them once the whole report is built.
+        with held_render_failures() as failures:
+            for plugin in get_registry().select(
+                data, include=include_names, exclude=exclude_names or None, backend=backend
+            ):
+                try:
+                    row.append(plugin.render(data))
+                except Exception as exc:  # noqa: BLE001 - a failed plugin shows as a pane
+                    row.append(failures.report(f"Plot plugin '{plugin.name}'", exc))
+            for plot_callback in extra_callbacks:
+                try:
+                    row.append(plot_callback(self, override=override, **kwargs))
+                except Exception as exc:  # noqa: BLE001 - a failed callback shows as a pane
+                    row.append(
+                        failures.report(f"Plot callback '{_callback_name(plot_callback)}'", exc)
+                    )
 
-        self.plt_cnt_cfg.print_debug = True
+            self.plt_cnt_cfg.print_debug = True
         if len(row.pane) == 0:
             row.append(pn.pane.Markdown(NO_PLOTTERS_MESSAGE))
         return row.pane
@@ -546,8 +580,25 @@ class BenchResult(
                 )
             )
 
+        # Render failures are held, not warned at once: under `-W error` an immediate
+        # warning would stop the plots after a failed one and every report section
+        # below. Released at the end, once the whole report is built; inside an
+        # enclosing rendering loop (a plot callback), that loop releases them.
+        with held_render_failures() as failures:
+            self._build_report(plot_cols, failures, extra_panels, kwargs)
+        return plot_cols
+
+    def _build_report(
+        self,
+        plot_cols: pn.Column,
+        failures: HeldRenderFailures,
+        extra_panels: Sequence[Callable[[BenchResult], pn.viewable.Viewable] | pn.viewable.Viewable]
+        | None,
+        kwargs: dict[str, Any],
+    ) -> None:
+        """Append the report sections after the summary to *plot_cols*, holding failures."""
         # --- Regression report (auto-inserted when regression detection is enabled) ---
-        plot_cols.extend(self._regression_section())
+        plot_cols.extend(self._regression_section(failures))
 
         # --- Extra panels (user-injected) ---
         if extra_panels:
@@ -562,8 +613,7 @@ class BenchResult(
                     else:
                         plot_cols.append(ep)
                 except Exception as exc:  # noqa: BLE001 - a failed panel shows as a pane
-                    name = getattr(ep, "__name__", repr(ep))
-                    plot_cols.append(report_render_failure(f"Extra panel '{name}'", exc))
+                    plot_cols.append(failures.report(f"Extra panel '{_callback_name(ep)}'", exc))
 
         # --- The sample itself: rerun viewer, images, videos ---
         # Ahead of Aggregated View and Over Time, not merely ahead of the charts inside
@@ -647,7 +697,6 @@ class BenchResult(
         if not (pane_group and _says_nothing_to_show(grid)):
             plot_cols.append(grid)
         plot_cols.append(self.bench_cfg.to_post_description())
-        return plot_cols
 
     def _pane_group_section(self, kwargs: dict[str, Any]) -> list[pn.viewable.Viewable]:
         """The pane group rendered as its own report section, or nothing.
@@ -699,7 +748,7 @@ class BenchResult(
             return False
         return include_names is None or PANES_PLUGIN_NAME in include_names
 
-    def _regression_section(self) -> list[pn.viewable.Viewable]:
+    def _regression_section(self, failures: HeldRenderFailures) -> list[pn.viewable.Viewable]:
         """Build the regression block as one report section, not loose panes.
 
         The overlays used to be appended straight into the report Column, one
@@ -709,6 +758,10 @@ class BenchResult(
         markdown heading followed by panes laid out with the sweep's
         ``pane_layout``, so this one is too: heading and summary table in one
         pane, then the per-variable overlays beside each other.
+
+        Args:
+            failures: Where a failed overlay's warning is held. The caller releases
+                it.
 
         Returns:
             list[pn.viewable.Viewable]: Panels to append, empty when regression
@@ -721,12 +774,13 @@ class BenchResult(
         # An overlay needs history to plot against: the absolute method has
         # none, and a first run has a report but only one over_time point.
         overlay_vars = self.regression_overlay_vars()
-        plottable = [r for r in report.results if r.variable in overlay_vars]
+        pooled = [r for r in report.results if r.cell is None]
+        plottable = [r for r in pooled if r.variable in overlay_vars]
         if not report.has_regressions and not plottable:
             return []
 
-        regressed = len(report.regressed_variables)
-        total = len(report.results)
+        regressed = len({r.variable for r in report.regressed_variables})
+        total = len(pooled)
         subtitle = (
             f"{regressed} of {total} metric(s) regressed against their history"
             if regressed
@@ -740,10 +794,12 @@ class BenchResult(
             )
         ]
         if plottable:
-            panels.append(self._regression_overlay_panes(plottable))
+            panels.append(self._regression_overlay_panes(plottable, failures))
         return panels
 
-    def _regression_overlay_panes(self, results: list[RegressionResult]) -> pn.viewable.Viewable:
+    def _regression_overlay_panes(
+        self, results: list[RegressionResult], failures: HeldRenderFailures
+    ) -> pn.viewable.Viewable:
         """Lay out the per-variable regression overlays like any other plot row.
 
         Sized from the sweep's plot_size/plot_width/plot_height so the overlays
@@ -768,11 +824,12 @@ class BenchResult(
             name="Regression",
             compose_method=ComposeType.sequence if use_tabs else ComposeType.right,
         )
+        # Held, so that under `-W error` a failed overlay does not stop the later ones.
         for r in results:
             try:
                 pane = pn.pane.HoloViews(r.render_overlay(**overlay_kwargs), name=r.variable)
             except Exception as exc:  # noqa: BLE001 - a failed overlay shows as a pane
-                pane = report_render_failure(f"Regression overlay for '{r.variable}'", exc)
+                pane = failures.report(f"Regression overlay for '{r.variable}'", exc)
             container.append((r.variable, pane) if use_tabs else pane)
         return container.render()
 

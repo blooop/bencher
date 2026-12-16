@@ -268,7 +268,10 @@ class RerunResult(BenchResultBase):
         recording.send_blueprint(blueprint, make_active=True, make_default=True)
 
         # Write the recording to an .rrd file and serve via the Panel static route.
-        rrd_path = gen_rerun_data_path(bench_name)
+        # The bench name becomes a folder and a file name in the cache, so map it the
+        # way the application ID is mapped: a "/" or ".." would nest the path or leave
+        # cachedir/rrd.
+        rrd_path = gen_rerun_data_path(rerun_application_id(bench_name))
         rrd_data = recording.memory_recording().drain_as_bytes()
         Path(rrd_path).write_bytes(rrd_data)
         return rrd_file_to_pane(rrd_path, width=width, height=height)

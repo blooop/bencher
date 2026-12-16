@@ -27,6 +27,11 @@ Two more stores live alongside them:
 - `cachedir/blobs/` — content-addressed payloads for `ResultDataSet`. Reclaim orphans with
   `bn.clean_orphaned_blobs()`.
 
+To reclaim the media files and blobs that no record names, in one pass, use
+`bn.clean_unreferenced(cachedir, dry_run=False)`. It needs no import of the bench classes,
+so a CI job that saves and restores the cache dir can run it before the save. It reads the
+records with the same unpickle as the rest of bencher, so the warning below applies.
+
 > **Use only a cache directory that you created.** The stores above hold pickles, and
 > bencher loads them, so anyone who can write `cachedir/` can run code in the process that
 > reads it. The same applies to a directory that you pass with `--cachedir` or
@@ -51,11 +56,13 @@ This is worth stating precisely, because getting it wrong costs you correct data
 per-sample cache key is computed in `bencher/worker_job.py` as:
 
 ```python
-return hash_sha1((self.fn_inputs_sorted, self.tag))
+return sample_cache_key(self.function_input, self.tag)
+# = hash_sha1(([(k, plain_scalar(v)) for k, v in sorted(inputs.items())], tag))
 ```
 
 That is the *whole* key: the sorted function inputs (swept values merged with const values)
-and the tag. The hash of the enclosing benchmark is deliberately not folded in.
+and the tag. A numpy scalar input is hashed as its Python twin (`np.float64(0.3)` as
+`0.3`), so a grid, a points sweep and an optimizer share entries for one value. The hash of the enclosing benchmark is deliberately not folded in.
 
 The consequence: **two benchmarks that share a tag share cached samples.** If they define
 the same input names and call the same-named function with the same values, one will

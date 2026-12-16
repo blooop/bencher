@@ -35,6 +35,8 @@ from bencher.utils import (
     normalize_agg_fn,
 )
 from bencher.variables.inputs import (
+    PointsSweep,
+    _point_keys,
     leading_subsampling_divisions,
     with_subsampling_divisions,
 )
@@ -251,7 +253,17 @@ class BenchResultBase:
     def post_setup(self) -> None:
         self.plt_cnt_cfg = PltCntCfg.generate_plt_cnt_cfg(self.bench_cfg, self.ds)
         self.bench_cfg = self.wrap_long_time_labels(self.bench_cfg)
-        self.ds = convert_dataset_bool_dims_to_str(self.ds)
+        # The real inputs of a points sweep stay real values: the point label is the
+        # category that plots use, and to_pandas() must give the inputs back as they
+        # were, so that an imported table gets the same labels.
+        kept = {
+            k: self.ds.coords[k]
+            for iv in self.bench_cfg.input_vars
+            if isinstance(iv, PointsSweep)
+            for k in _point_keys(iv)
+            if k in self.ds.coords
+        }
+        self.ds = convert_dataset_bool_dims_to_str(self.ds).assign_coords(kept)
         self._to_dataset_cache.clear()
 
     def result_samples(self) -> int:
@@ -653,6 +665,8 @@ class BenchResultBase:
             else:
                 logger.warning(f"values size: {da.coords[iv.name].values.size}")
                 output.append((iv, max(da.coords[iv.name].values[()])))
+            if isinstance(iv, PointsSweep):
+                output[-1] = (iv, next(p for p in iv.values() if p == output[-1][1]))
 
             logger.info(f"Maximum value of {iv.name}: {output[-1][1]}")
         if as_dict:

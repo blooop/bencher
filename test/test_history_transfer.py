@@ -181,3 +181,49 @@ def test_different_input_coordinates_never_broadcast_into_fake_measurements():
     ].expand_dims(position=[2])
     with pytest.raises(ValueError, match="coordinate"):
         left.merge(right)
+
+
+def points_snapshot(durations, inputs, event):
+    """One run of a points sweep: dim ``point``, input coord ``x(point)``."""
+    return HistorySnapshot(
+        namespace="machine-a",
+        records={
+            "existing-config-key": {
+                "format": 1,
+                "dataset": xr.Dataset(
+                    {"duration": (("point", "over_time"), [[d] for d in durations])},
+                    coords={
+                        "point": [f"x={x}" for x in inputs],
+                        "x": ("point", list(inputs)),
+                        "over_time": np.array([event], dtype=object),
+                    },
+                ),
+                "columns": {},
+                "retired": {},
+            }
+        },
+    )
+
+
+def test_points_histories_with_different_points_lists_merge_by_point():
+    """A local run joins a history with a changed points list; a transfer merge does too."""
+    left = points_snapshot([1.0, 3.0], [0.1, 0.3], "ev0")
+    right = points_snapshot([1.0, 5.0, 7.0], [0.1, 0.5, 0.7], "ev1")
+    ds = left.merge(right).records["existing-config-key"]["dataset"]
+    assert ds["x"].dims == ("point",)
+    assert sorted(ds["x"].values.tolist()) == [0.1, 0.3, 0.5, 0.7]
+    by_x = dict(zip(ds["x"].values.tolist(), ds["point"].values.tolist(), strict=True))
+    duration = ds["duration"]
+    assert duration.sel(point=by_x[0.1]).values.tolist() == [1.0, 1.0]
+    assert np.isnan(duration.sel(point=by_x[0.3], over_time="ev1"))
+    assert np.isnan(duration.sel(point=by_x[0.7], over_time="ev0"))
+
+
+def test_points_histories_that_disagree_on_a_point_input_raise():
+    """The same point label with another input value is a conflict, not a merge."""
+    left = points_snapshot([1.0], [0.1], "ev0")
+    right = points_snapshot([1.0], [0.2], "ev1")
+    right_ds = right.records["existing-config-key"]["dataset"]
+    right.records["existing-config-key"]["dataset"] = right_ds.assign_coords(point=["x=0.1"])
+    with pytest.raises(ValueError, match="conflict"):
+        left.merge(right)

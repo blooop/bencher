@@ -7,6 +7,8 @@ optimization), see the [Feature Guide](intro.md).
 Install: `pip install "holobench[full]"` (plots and reports). Plain `pip install holobench`
 is [the light install](#the-light-install-and-the-full-extra).
 
+AI agents: run `bencher guide` first. It says when to use bencher and when not to (also at [llms.txt](https://bencher.readthedocs.io/en/latest/llms.txt)).
+
 ## Quick Start
 
 ```python
@@ -92,6 +94,56 @@ Use `IntSweep(bounds=(0, N))` when 0 means "feature absent" and 1+ controls magn
 (e.g., number of retries, repeat count, number of threads). See the
 [Sampling Strategies gallery](reference/meta/sampling/index) for examples of how different
 sweep types produce different sample distributions.
+
+### Points you choose: `bn.PointsSweep`
+
+A grid is the wrong shape when you already know which points to run: a refine step around
+the best cell, a re-measure of a few candidates, or points that another optimiser picked.
+`bn.PointsSweep` takes a list of dicts, one per point, and goes in `input_vars` beside the
+other sweep types:
+
+```python
+candidates = [{"inflation": 0.30, "speed": 0.5}, {"inflation": 0.45, "speed": 0.8}]
+res = bench.plot_sweep(
+    "confirm candidates",
+    input_vars=[bn.PointsSweep(candidates)],
+    result_vars=["time"],
+    run_cfg=bn.BenchRunCfg(repeats=35, cache_samples=True),
+)
+ds = res.to_xarray()   # dims: point, repeat; coords: inflation(point), speed(point)
+```
+
+- The sweep is one dimension, `point`. Its coordinate is a label per point
+  (`"inflation=0.3, speed=0.5"`), and each real input is an extra coordinate along it.
+  The label lists the inputs sorted by name, so it does not depend on the key order of
+  the dicts. The coordinates keep the key order of the first point.
+- The worker receives the real inputs. The sample cache is keyed on them, so two lists
+  share the points they have in common. A grid shares entries with a points sweep too:
+  the key hashes a numpy scalar (such as the `np.float64` that a `FloatSweep` grid gives)
+  as its Python twin, so a point on the grid comes from the cache. `bencher compare` pairs
+  points by their inputs and lists the others as left out.
+- Every point has the same keys. Each key must be an input of the worker class, and must
+  not also be another entry of `input_vars` or of `const_vars`. A duplicate point raises:
+  use `repeats` to measure a point more than once. Numpy scalars become Python scalars.
+- A point is identified by its exact values: `0.1 + 0.2` and `0.3` are two points.
+- `samples_per_var` and `subsampling_divisions` never drop a point, and `bench.optimize`
+  does not accept a points sweep as a search variable.
+- A points sweep may sit beside grid dims: `input_vars=[bn.PointsSweep(pts), "mode"]`
+  runs `points x mode x repeat`.
+- Plots are categorical: each point is one category (the chart type depends on the
+  result type and the repeats). For a line or a surface over the real inputs, read
+  `res.to_xarray()` and plot it yourself.
+- A points sweep takes no `samples`, and its name may not be `repeat`, `over_time` or
+  `time_event`. A point from `get_optimal_inputs` can go back in as a constant.
+- With `over_time=True`, a run with a changed points list joins the same history. A point
+  that a run does not measure is empty (NaN) in that run, and each input coordinate keeps
+  one value per point. Keep the same list for each run to get a full history.
+- Regression detection takes the mean over only the points that every run measured, so a
+  changed list is not a regression by itself; it judges each point on the runs that
+  measured that point. `bencher compare` (`compare_results`) uses only the points that
+  both sides measured, and lists the others in `unpaired.points`. With no shared point,
+  or a points list on one side and a grid on the other, each metric is "not comparable"
+  and its `reason` says why: sweep both sides the same way.
 
 ## The Subsampling Divisions System
 
@@ -322,9 +374,12 @@ not wanted) — `bench.add(bn.XYScatterResult, x="dx_mm", y="dy_mm")`,
 `to_auto(plot_list=["xy_scatter"], x=..., y=...)`. None of them are ever selected
 automatically, so no existing report gains a plot it did not ask for.
 
-Under `over_time`, a `ResultDataSet` renders its full history: each cell stores a
-blob-store path, so every time point's payload stays loadable and the report shows a
-labelled per-time grid — one pane per snapshot under its timestamp. Cells cached before
+Under `over_time`, a `ResultDataSet` renders its history, not only the latest run: each
+cell stores a blob-store path, so every time point's payload stays loadable and the report
+shows a labelled per-time grid — one pane per snapshot under its timestamp. A time point
+with no value for the result gets no pane. The grid shows at most `max_slider_points`
+recorded snapshots (default 10), evenly spaced and always ending on the newest recorded
+one; set `max_slider_points=None` to show every recorded snapshot. Cells cached before
 the blob store existed (legacy index cells) render where their payload list is still
 available and as a labelled placeholder where it is not. See the
 [ResultDataSet over time example](reference/meta/result_types/result_dataset/example_result_dataset_1d_over_time)
@@ -335,7 +390,9 @@ event out with `max_time_events` leaves its file behind. `bn.clean_orphaned_blob
 the blobs no stored result or history event references any more (`dry_run=False` reclaims
 them; `pixi run cache-blob-orphans` / `cache-blob-gc` from a checkout). Results written with
 `bn.save_result` live at paths bencher does not record, so pass them as
-`extra_roots=[...]` to keep their payloads protected.
+`extra_roots=[...]` to keep their payloads protected. `bn.clean_unreferenced()` does the
+same for the media folders and the blobs together, and works when the bench classes do
+not import: use it on a cache dir that a CI job saves and restores.
 
 For images: use `bn.gen_image_path("name")` to generate unique paths.
 For videos: use `bn.VideoWriter()` to collect frames and `.write()` to save.
@@ -1054,6 +1111,34 @@ list has one entry per claim the candidate declares, in declaration order:
 for a metric that the change adds; otherwise it is the baseline's outcome, and the entry
 repeats the `claim` on that metric's `metrics` entry. The claim is not part
 of the variable's cache identity: changing it keeps cached samples and over-time history.
+
+### Samples measured outside bencher: `BenchResult.from_dataframe`
+
+A table with one row per sample becomes a result that `bencher compare`, claims,
+`result_to_json` and the report accept:
+
+```python
+df = pd.read_csv("trials.csv")            # columns: inflation, speed, time
+time = bn.ResultFloat(units="s", direction=bn.OptDir.minimize, claim="< 5")
+time.name = "time"                        # a result var made outside a class needs a name
+res = bn.BenchResult.from_dataframe(df, input_vars=["inflation", "speed"], result_vars=[time])
+bn.save_result(res, "candidate.pkl")      # then: bencher compare base.pkl candidate.pkl
+```
+
+- Rows with equal inputs become repeats of one point, in row order. A point with fewer
+  rows is padded with NaN; claims count only the real samples.
+- The result is a points sweep: one `point` dim, with the inputs as coordinates. Two
+  imported tables pair by their inputs in `bencher compare`, and so does an imported table
+  with a points sweep over the same inputs. Against a grid sweep, compare gives "not
+  comparable": import both sides, or sweep both with `bn.PointsSweep`. The label of a point lists the inputs
+  sorted by name, so the order of `input_vars` does not change it.
+- A result name given as a string becomes a `ResultFloat` with no direction. A result
+  variable must be a `ResultFloat` or `ResultBool`; another type raises `TypeError`.
+- A missing column, a table with no rows, an empty input value, a result column that is
+  not numeric, a column named `point`, `repeat` or `over_time`, or a column that is both an
+  input and a result raises `ValueError` with the column name.
+- The result does not fill the sample cache and does not join a history.
+- The other way: `res.to_pandas()` gives one row per sample, with the inputs as columns.
 
 ### Deciding whether a test is flaky
 

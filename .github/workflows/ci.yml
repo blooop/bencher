@@ -23,6 +23,11 @@ jobs:
           cache: true
           frozen: true
           environments: ${{ matrix.environment }}
+      # `frozen: true` installs pixi.lock as it is and never compares it with
+      # pyproject.toml. Dependabot changes pyproject.toml but not pixi.lock, so check here:
+      # a stale lock fails, and the fix is `pixi lock` (plus `pixi update <pkg>` for a bump).
+      - name: Check that pixi.lock matches pyproject.toml
+        run: pixi lock --check
       # py311 and py313 test the committed pixi.lock. py314 first runs `pixi update`,
       # so it tests the newest release inside each cap in pyproject.toml: users install
       # from PyPI, not from the lock, and a cap raise with no lock change is tested here.
