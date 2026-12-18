@@ -445,6 +445,21 @@ def test_parity_chart_draws_an_embeddable_svg(chart, inputs, repeats, frames):
     assert _animated(svg) == (frames > 1)
 
 
+def test_band_values_pool_each_x_row_from_its_own_samples():
+    import numpy as np
+    import xarray as xr
+
+    x = np.array([0, 1, 2])
+    kind = np.array(["a", "b"])
+    da = xr.DataArray(
+        (10 * x[:, None] + (kind == "b"))[:, :, None].astype(float),
+        dims=("x", "kind", "repeat"),
+        coords={"x": x, "kind": kind, "repeat": [1]},
+        name="v",
+    )
+    np.testing.assert_array_equal(svg_result._band_values(da, "x"), [[0, 1], [10, 11], [20, 21]])
+
+
 def test_scatter_jitter_keeps_its_twins_one_cat_limit():
     assert _sweep(["kind", "mode"], repeats=5).to_svgs(["scatter_jitter"]) == {}
 
