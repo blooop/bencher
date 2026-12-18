@@ -207,8 +207,10 @@ class TestBandResult:
         outer = next(el for el in overlay if el.label == "10th–90th pctl")
         p10 = outer.dimension_values("throughput_p10")
         p90 = outer.dimension_values("throughput_p90")
-        assert np.all(p10 >= 10 * x) and np.all(p10 <= 10 * x + 1)
-        assert np.all(p90 >= 10 * x) and np.all(p90 <= 10 * x + 1)
+        assert np.all(p10 >= 10 * x)
+        assert np.all(p10 <= 10 * x + 1)
+        assert np.all(p90 >= 10 * x)
+        assert np.all(p90 <= 10 * x + 1)
 
     def test_band_over_time_uses_time_axis(self, res_time):
         """With over_time history, the band x-axis is the over_time dimension."""
