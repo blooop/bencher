@@ -42,7 +42,6 @@ Numpy only, so it works on a light install.
 
 from __future__ import annotations
 
-import itertools
 import math
 import warnings
 from functools import lru_cache
@@ -437,16 +436,16 @@ def _cell_changes(
     # Every cell with a candidate sample counts in m, so each one gets a record; a
     # cell the baseline lacks has no baseline sample and is not judged.
     base, cand = xr.align(base, cand, join="right", exclude=["repeat"])
-    # Reshape with numpy, not `stack`: xarray before 2025.8 cannot broadcast a pandas 3
-    # (Arrow-backed) string coordinate over a dimension of length 1.
-    base_rows = np.asarray(base.transpose(*dims, "repeat").values).reshape(-1, base.sizes["repeat"])
-    keys = itertools.product(*(cand[d].values for d in dims))
+    stacked_base = base.transpose(*dims, "repeat").stack(_cell=dims)
+    stacked_cand = cand.transpose(*dims, "repeat").stack(_cell=dims)
+    index = stacked_cand.indexes["_cell"]
     out = []
-    for key, before_row, after_row in zip(keys, base_rows, cand_values, strict=True):
-        after = _finite(after_row)
+    for i in range(stacked_cand.sizes["_cell"]):
+        after = _finite(np.asarray(stacked_cand.isel(_cell=i).values))
         if len(after) == 0:
             continue
-        before = _finite(before_row)
+        before = _finite(np.asarray(stacked_base.isel(_cell=i).values))
+        key = index[i] if isinstance(index[i], tuple) else (index[i],)
         inputs = {
             d: (v.item() if hasattr(v, "item") else v) for d, v in zip(dims, key, strict=True)
         }

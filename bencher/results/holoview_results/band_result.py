@@ -170,10 +170,10 @@ class BandResult(HoloviewResult):
 
         x_dim = candidate_x[0]
         # str(): xarray types dim names as `Hashable`. Unlike the title-only coercion in
-        # `_band_over_time`, these also feed `da.transpose(...)` below, so this is a
+        # `_band_over_time`, these also feed `da.stack(sample=...)` below, so this is a
         # coercion on a *lookup* key, not just a display string. It is identity on every
-        # dim bencher builds (all str); a non-str Hashable dim would turn a working transpose
-        # into an error rather than silently mis-rendering, which is the failure mode to
+        # dim bencher builds (all str); a non-str Hashable dim would turn a working stack
+        # into a KeyError rather than silently mis-rendering, which is the failure mode to
         # prefer if that ever becomes reachable.
         sample_dims = [str(d) for d in all_dims if d != x_dim]
         if title is None:
@@ -183,9 +183,8 @@ class BandResult(HoloviewResult):
         if not sample_dims:
             return None
 
-        # Reshape to (n_x, n_samples) with numpy: xarray before 2025.8 cannot stack a
-        # pandas 3 (Arrow-backed) string coordinate over a dimension of length 1.
-        values = np.asarray(da.transpose(x_dim, *sample_dims).values).reshape(da.sizes[x_dim], -1)
+        stacked = da.stack(sample=sample_dims).transpose(x_dim, "sample")
+        values = stacked.values  # shape: (n_x, n_samples)
 
         x_coords = da.coords[x_dim].values
         p10 = np.nanpercentile(values, 10, axis=1)

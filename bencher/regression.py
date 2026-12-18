@@ -8,7 +8,6 @@ suppression.
 
 from __future__ import annotations
 
-import itertools
 import logging
 import math
 import numbers
@@ -1772,14 +1771,11 @@ def _check_cells(
     input_dims = [d for d in da.dims if d not in ("over_time", "repeat")]
     if not input_dims or da.size == 0:  # one cell is the pooled result, or no cell
         return [], 0
-    # Reshape with numpy, not `da.stack`: xarray before 2025.8 cannot broadcast a
-    # pandas 3 (Arrow-backed) string coordinate over a dimension of length 1, so the
-    # stack raised IndexError on a grid such as 5 strings x 1 float.
-    values = np.asarray(da.transpose(*input_dims, "over_time", ...).values, dtype=float)
-    values = values.reshape(
-        -1, da.sizes["over_time"], math.prod(values.shape[len(input_dims) + 1 :])
-    )
-    index = list(itertools.product(*(da[d].values for d in input_dims)))
+    stacked = da.stack(_cell=input_dims)
+    order = ["_cell", "over_time", *(d for d in stacked.dims if d not in ("_cell", "over_time"))]
+    values = np.asarray(stacked.transpose(*order).values, dtype=float)
+    values = values.reshape(values.shape[0], values.shape[1], -1)
+    index = stacked.indexes["_cell"]
 
     current_counts = np.isfinite(values[:, -1, :]).sum(axis=1)
     n_cells = int((current_counts > 0).sum())

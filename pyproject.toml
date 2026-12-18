@@ -27,7 +27,7 @@ dependencies = [
     "numpy>=1.0,<=2.5.1",
     "param>=2.0,<=2.5.0",
     "diskcache>=5.6,<=5.6.3",
-    "xarray>=2023.7,<=2026.9.0",
+    "xarray>=2025.8,<=2026.9.0",  # 2025.8 first stacks a pandas 3 string coord
     "pandas>=2.0,<=3.1.2",
     "strenum>=0.4.0,<=0.5.0",
     # The evidence PNGs (`bencher compare` / `bencher ab`) and the svg backend.
@@ -81,15 +81,6 @@ rerun-notebook = ">=0.43.0,<0.44"
 [tool.pixi.feature.rerun-mid.pypi-dependencies]
 rerun-sdk = ">=0.44.0,<0.45"
 rerun-notebook = ">=0.44.0,<0.45"
-
-# xarray before 2025.8 with pandas 3: pandas 3 stores a string coordinate as an
-# Arrow-backed array, and that xarray cannot broadcast such a coordinate over a
-# dimension of length 1, so `DataArray.stack` raises IndexError there. The window in
-# `dependencies` allows this pair, so one environment resolves it and CI tests it.
-[tool.pixi.feature.old-xarray.pypi-dependencies]
-xarray = "==2025.6.1"
-pandas = ">=3.0,<3.1"
-pyarrow = ">=19"
 
 [tool.pixi.pypi-dependencies]
 holobench = { path = ".", editable = true }
@@ -175,7 +166,6 @@ py313 = ["full", "py313", "test", "rerun", "seaborn"]
 py314 = ["full", "py314", "test", "rerun", "seaborn"]
 rerun-floor = ["full", "py313", "test", "rerun-floor"]
 rerun-mid = ["full", "py313", "test", "rerun-mid"]
-old-xarray = ["full", "py312", "test", "rerun", "seaborn", "old-xarray"]
 
 [tool.pixi.tasks]
 #AI AGENT TASKS
