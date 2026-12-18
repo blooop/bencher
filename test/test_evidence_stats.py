@@ -670,6 +670,29 @@ def test_cell_changes_on_a_string_input_beside_an_input_with_one_value():
     assert [c["verdict"] for c in cells] == ["unchanged", "regressed", "unchanged"]
 
 
+def test_cell_changes_labels_each_cell_of_a_two_input_grid():
+    def grid(objs, moved=None):
+        values = np.tile([10.0, 10.1, 9.9], (len(objs), 2, 1))
+        if moved is not None:
+            values[objs.index(moved), 0] += 2.0
+        return xr.DataArray(
+            values,
+            dims=("obj", "speed", "repeat"),
+            coords={"obj": list(objs), "speed": [1.0, 2.0]},
+        )
+
+    objs = ["mug", "box", "can"]
+    for base_objs in (objs, ["can", "mug", "box"]):
+        cells = _cell_changes(grid(base_objs), grid(objs, moved="box"), "minimize", 10.0)
+        assert [c["inputs"] for c in cells] == [
+            {"obj": o, "speed": s} for o in objs for s in (1.0, 2.0)
+        ]
+        moved = [c for c in cells if c["verdict"] != "unchanged"]
+        assert [(c["inputs"], c["verdict"]) for c in moved] == [
+            ({"obj": "box", "speed": 1.0}, "regressed")
+        ]
+
+
 def test_cell_changes_mirrors_for_maximize_and_no_direction():
     cand = [[10.0, 10.1, 9.9], [12.0, 12.1, 11.9], [10.0, 10.1, 9.9]]
     up = _cell_changes(_cells_da(_STEADY), _cells_da(cand), "maximize", 10.0)
