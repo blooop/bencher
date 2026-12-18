@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import holoviews as hv
 import numpy as np
 import pytest
+import xarray as xr
 
 import bencher as bn
 from bencher.results.bench_result_base import ReduceType
@@ -166,6 +167,50 @@ class TestBandResult:
         for el in overlay:
             assert [d.name for d in el.kdims] == ["size"]
         assert plot_opts(overlay)["title"] == "throughput vs size (aggregated over backend)"
+
+    def test_band_pools_a_categorical_with_one_repeat(self):
+        """A string input pooled beside a length-1 repeat dim still draws its band.
+
+        pandas 3 stores the string coordinate as an Arrow-backed array; xarray before
+        2025.8 raised IndexError when it stacked it over the length-1 repeat dim.
+        """
+        run_cfg = run_cfg_with(repeats=1)
+        res = (
+            BandCatBench()
+            .to_bench(run_cfg)
+            .plot_sweep(
+                "band_cat_one_repeat",
+                input_vars=["size", "backend"],
+                result_vars=["throughput"],
+                run_cfg=run_cfg,
+            )
+        )
+        overlay = unwrap_hv(res.to_band())
+        assert isinstance(overlay, hv.Overlay)
+        assert plot_opts(overlay)["title"] == "throughput vs size (aggregated over backend)"
+
+    def test_band_percentiles_stay_within_each_x_samples(self, res_cat):
+        """Each x's band spans only that x's samples, not samples from other x values."""
+        x = np.array([0.0, 1.0, 2.0])
+        backend = np.array(["a", "b"])
+        ds = xr.Dataset(
+            {
+                "throughput": (
+                    ("size", "backend", "repeat"),
+                    (10 * x[:, None] + (backend == "b"))[:, :, None],
+                )
+            },
+            coords={"size": x, "backend": backend, "repeat": [1]},
+        )
+        rv = res_cat.bench_cfg.result_vars[0]
+        overlay = res_cat.to_band_ds(ds, rv)
+        outer = next(el for el in overlay if el.label == "10th–90th pctl")
+        p10 = outer.dimension_values("throughput_p10")
+        p90 = outer.dimension_values("throughput_p90")
+        assert np.all(p10 >= 10 * x)
+        assert np.all(p10 <= 10 * x + 1)
+        assert np.all(p90 >= 10 * x)
+        assert np.all(p90 <= 10 * x + 1)
 
     def test_band_over_time_uses_time_axis(self, res_time):
         """With over_time history, the band x-axis is the over_time dimension."""

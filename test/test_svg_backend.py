@@ -430,6 +430,9 @@ def test_single_sample_line_and_all_nan_heatmap_render():
         ("histogram", [], 8, 1),
         ("scatter", ["kind", "mode", "flag"], 1, 2),
         ("band", ["x", "kind"], 2, 1),
+        # One repeat: the string input "kind" is pooled beside a length-1 dim, which
+        # xarray before 2025.8 could not stack with a pandas 3 string coordinate.
+        ("band", ["x", "kind"], 1, 1),
         ("table", ["kind", "mode", "flag"], 1, 1),
     ],
 )
@@ -440,6 +443,21 @@ def test_parity_chart_draws_an_embeddable_svg(chart, inputs, repeats, frames):
     _assert_embeddable(svg)
     assert _views(svg) == frames
     assert _animated(svg) == (frames > 1)
+
+
+def test_band_values_pool_each_x_row_from_its_own_samples():
+    import numpy as np
+    import xarray as xr
+
+    x = np.array([0, 1, 2])
+    kind = np.array(["a", "b"])
+    da = xr.DataArray(
+        (10 * x[:, None] + (kind == "b"))[:, :, None].astype(float),
+        dims=("x", "kind", "repeat"),
+        coords={"x": x, "kind": kind, "repeat": [1]},
+        name="v",
+    )
+    np.testing.assert_array_equal(svg_result._band_values(da, "x"), [[0, 1], [10, 11], [20, 21]])
 
 
 def test_scatter_jitter_keeps_its_twins_one_cat_limit():
