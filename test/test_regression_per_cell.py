@@ -47,23 +47,34 @@ def _cost(direction=OptDir.minimize) -> ResultFloat:
     return rv
 
 
-def _grid(*, n_times=4, repeats=5, sigma=0.02, shift=0.0, cell=("mug", 2.0), seed=0, objects=None):
+def _grid(
+    *,
+    n_times=4,
+    repeats=5,
+    sigma=0.02,
+    shift=0.0,
+    cell=("mug", 2.0),
+    seed=0,
+    objects=None,
+    speeds=None,
+):
     """A (over_time, obj, speed, repeat) dataset; the last run moves *cell* by *shift*."""
     objects = OBJECTS if objects is None else objects
+    speeds = SPEEDS if speeds is None else speeds
     rng = np.random.default_rng(seed)
-    base = 10.0 + np.array(SPEEDS)[None, :] + np.zeros((len(objects), 1))
+    base = 10.0 + np.array(speeds)[None, :] + np.zeros((len(objects), 1))
     values = base[None, :, :, None] * (
-        1.0 + sigma * rng.standard_normal((n_times, len(objects), len(SPEEDS), repeats))
+        1.0 + sigma * rng.standard_normal((n_times, len(objects), len(speeds), repeats))
     )
     if shift:
-        i, j = objects.index(cell[0]), SPEEDS.index(cell[1])
+        i, j = objects.index(cell[0]), speeds.index(cell[1])
         values[-1, i, j, :] *= 1.0 + shift
     return xr.Dataset(
         {"cost": (["over_time", "obj", "speed", "repeat"], values)},
         coords={
             "over_time": np.arange(n_times),
             "obj": objects,
-            "speed": SPEEDS,
+            "speed": speeds,
             "repeat": np.arange(repeats),
         },
     )
@@ -84,6 +95,16 @@ def test_single_cell_regression_is_reported():
     assert [r.cell for r in cells] == [{"obj": "mug", "speed": 2.0}]
     assert cells[0].regressed
     assert cells[0].change_percent == pytest.approx(30.0, abs=3.0)
+
+
+def test_a_string_input_beside_an_input_with_one_value_still_checks_each_cell():
+    # With pandas 3 a string coordinate is an Arrow-backed array. xarray before
+    # 2025.8 cannot broadcast such a coordinate over a dimension of length 1, so
+    # stacking the cells of this grid raised IndexError and the sweep failed.
+    report = _detect(_grid(shift=0.30, speeds=[2.0]))
+    cells = [r for r in report.results if r.cell is not None]
+    assert [r.cell for r in cells] == [{"obj": "mug", "speed": 2.0}]
+    assert cells[0].regressed
 
 
 def test_the_cell_names_itself_in_the_summary_and_the_table():

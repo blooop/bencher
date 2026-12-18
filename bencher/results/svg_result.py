@@ -782,8 +782,10 @@ def _band_values(da: xr.DataArray, x_dim: str) -> np.ndarray:
     others = [str(d) for d in da.dims if d != x_dim]
     if not others:
         return np.asarray(da.values, dtype=float)[:, None]
-    stacked = da.stack(sample=others)  # noqa: PD013 - xarray stack, not pandas
-    return np.asarray(stacked.transpose(x_dim, "sample").values, dtype=float)
+    # numpy, not `da.stack`: xarray before 2025.8 cannot stack a pandas 3 (Arrow-backed)
+    # string coordinate over a dimension of length 1.
+    values = np.asarray(da.transpose(x_dim, *others).values, dtype=float)
+    return values.reshape(da.sizes[x_dim], -1)
 
 
 def _x_positions(coords: np.ndarray) -> np.ndarray:

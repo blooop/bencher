@@ -430,6 +430,9 @@ def test_single_sample_line_and_all_nan_heatmap_render():
         ("histogram", [], 8, 1),
         ("scatter", ["kind", "mode", "flag"], 1, 2),
         ("band", ["x", "kind"], 2, 1),
+        # One repeat: the string input "kind" is pooled beside a length-1 dim, which
+        # xarray before 2025.8 could not stack with a pandas 3 string coordinate.
+        ("band", ["x", "kind"], 1, 1),
         ("table", ["kind", "mode", "flag"], 1, 1),
     ],
 )

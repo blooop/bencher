@@ -71,6 +71,23 @@ jobs:
         run: |
           pixi run -e ${{ matrix.environment }} pytest test/test_svg_backend.py
 
+  # The dependency window allows xarray before 2025.8 with pandas 3, where a string
+  # coordinate is Arrow-backed and `DataArray.stack` breaks on it. The default
+  # environment resolves a newer xarray, so this job runs the suite on that pair.
+  ci-old-xarray:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+          frozen: true
+          environments: old-xarray
+      - name: Tests on xarray 2025.6 with pandas 3
+        run: |
+          pixi run -e old-xarray test
+
   # Re-run the suite with the collect/render split forced on, so every report
   # build goes through save_result -> load_result -> render. Catches any divergence
   # between in-process and split rendering (unpicklable result types, render paths
