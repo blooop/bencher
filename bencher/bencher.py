@@ -1071,8 +1071,9 @@ class Bench(BenchPlotServer):
         bench_cfg_sample_hash = bench_cfg.hash_persistent(False)
 
         with phase_timer() as elapsed:
-            if self.sample_cache is None:
-                self.sample_cache = self.init_sample_cache(run_cfg)
+            sample_cache = self.sample_cache
+            if sample_cache is None:
+                sample_cache = self.init_sample_cache(run_cfg)
             if bench_cfg.clear_sample_cache:
                 self.clear_tag_from_sample_cache(bench_cfg.tag, run_cfg)
         timings.sample_cache_init_ms = elapsed()
@@ -1172,8 +1173,8 @@ class Bench(BenchPlotServer):
             self.report_results(bench_res, run_cfg.print_xarray, run_cfg.print_pandas)
             self.cache_results(bench_res, bench_cfg_hash)
 
-        logger.info(self.sample_cache.stats())
-        self.sample_cache.close()
+        logger.info(sample_cache.stats())
+        sample_cache.close()
 
         with phase_timer() as elapsed:
             bench_res.post_setup()
@@ -1342,6 +1343,7 @@ class Bench(BenchPlotServer):
         Returns:
             BenchResult: An object containing all the benchmark data and results
         """
+        sample_cache = self._open_sample_cache()
         if timings is None:
             timings = SweepTimings()
 
@@ -1421,7 +1423,7 @@ class Bench(BenchPlotServer):
         timings.job_submission_ms = elapsed()
 
         with phase_timer() as elapsed:
-            prefetched = self.sample_cache.prefetch([cj.job_key for cj in cache_jobs])
+            prefetched = sample_cache.prefetch([cj.job_key for cj in cache_jobs])
         timings.cache_check_ms += elapsed()
 
         # Pre-cache numpy array references to avoid per-job xarray Dataset
@@ -1440,7 +1442,7 @@ class Bench(BenchPlotServer):
             # worker (before it runs, so a caught sample still counts), and a delta
             # rather than the raw counter keeps it per-sweep on a bench that runs
             # several.
-            executed_before = self.sample_cache.worker_fn_call_count
+            executed_before = sample_cache.worker_fn_call_count
             # Jobs that were actually submitted, paired with their futures. Kept
             # explicitly rather than zipping jobs against a results list: a caught
             # sample submits nothing, and a positional zip would then pair every
@@ -1451,7 +1453,7 @@ class Bench(BenchPlotServer):
                 # empty tuple is already fail-fast. One call site rather than two
                 # identical ones that could drift apart.
                 try:
-                    result = self.sample_cache.submit(cache_job, prefetched=prefetched)
+                    result = sample_cache.submit(cache_job, prefetched=prefetched)
                 except catch as exc:
                     # The serial executor runs the worker *inside* submit(), so on
                     # the default executor a raising sample never reaches
@@ -1486,7 +1488,7 @@ class Bench(BenchPlotServer):
                 for done in as_completed(pending):
                     worker_job, job_future = pending.pop(done)
                     self.store_results(job_future, bench_res, worker_job, bench_run_cfg, rv_arrays)
-            bench_res.n_attempted = self.sample_cache.worker_fn_call_count - executed_before
+            bench_res.n_attempted = sample_cache.worker_fn_call_count - executed_before
         timings.job_execution_ms = elapsed()
 
         for inp in bench_res.bench_cfg.all_vars:
@@ -1504,6 +1506,21 @@ class Bench(BenchPlotServer):
     ) -> None:
         """Store worker job results into the n-dimensional result dataset."""
         self._collector.store_results(job_result, bench_res, worker_job, bench_run_cfg, rv_arrays)
+
+    def _open_sample_cache(self) -> FutureCache:
+        """Return the sample cache that the current run opened.
+
+        A run opens the cache before it computes samples. Raise a clear error when
+        a caller computes samples with no cache open, instead of failing later on
+        an attribute of ``None``.
+        """
+        sample_cache = self.sample_cache
+        if sample_cache is None:
+            raise RuntimeError(
+                "no sample cache is open: call init_sample_cache() or run_sweep() "
+                "before calculate_benchmark_results()"
+            )
+        return sample_cache
 
     def init_sample_cache(self, run_cfg: BenchRunCfg) -> FutureCache:
         """Initialize the FutureCache for storing benchmark function results."""
@@ -1525,7 +1542,7 @@ class Bench(BenchPlotServer):
 
     def clear_call_counts(self) -> None:
         """Clear the worker and cache call counts, to help debug and assert caching works."""
-        self.sample_cache.clear_call_counts()
+        self._executor.clear_call_counts()
 
     def get_result(self, index: int = -1) -> BenchResult:
         """Get a specific benchmark result from the results list.
@@ -1725,7 +1742,7 @@ class Bench(BenchPlotServer):
                 self.sample_cache.close()
         run_cfg_for_cache = deepcopy(run_cfg)
         run_cfg_for_cache.overwrite_sample_cache = False
-        self.sample_cache = self.init_sample_cache(run_cfg_for_cache)
+        sample_cache = self.init_sample_cache(run_cfg_for_cache)
         try:
             # --- determine optimisation directions --------------------------
             targets = bench_cfg.optuna_targets(as_var=True)
@@ -1762,12 +1779,13 @@ class Bench(BenchPlotServer):
                 )
                 point_vars = {c[0].name: c[0] for c in const_vars_in}
                 point_vars.update({iv.name: iv for iv in input_vars_in})
-                n_warm = self._warm_start_from_cache(study, spec, point_vars)
+                n_warm = self._warm_start_from_cache(study, spec, point_vars, sample_cache)
 
             # --- run optimisation -------------------------------------------
             sample_vars = [r for r in result_vars_only if isinstance(r, ResultFloat)]
             samples: list[dict] = []
             objective = self._make_optuna_objective(
+                sample_cache,
                 optuna_vars,
                 constant_inputs,
                 target_names,
@@ -1781,13 +1799,12 @@ class Bench(BenchPlotServer):
             study.optimize(objective, n_trials=n_trials, catch=catch)
 
             # --- clean up cache -------------------------------------------------
-            logger.info(self.sample_cache.stats())
-            self.sample_cache.close()
+            logger.info(sample_cache.stats())
+            sample_cache.close()
         finally:
             # Close the sample cache also when the study raises or returns early,
             # as run_sweep does; the next call on this Bench opens it again.
-            if self.sample_cache is not None:
-                self.sample_cache.close_db()
+            sample_cache.close_db()
 
         samples_res = self._optimize_samples_result(
             samples,
@@ -2205,7 +2222,9 @@ class Bench(BenchPlotServer):
                 logger.debug("Failed to warm-start from result", exc_info=True)
         return added
 
-    def _warm_from_sample_cache(self, study: optuna.Study, spec: SeedSpec) -> int:
+    def _warm_from_sample_cache(
+        self, study: optuna.Study, spec: SeedSpec, sample_cache: FutureCache
+    ) -> int:
         """Seed *study* from the on-disk sample cache. Returns count added.
 
         The keys looked up are the ones the study's own objective writes: each
@@ -2214,7 +2233,7 @@ class Bench(BenchPlotServer):
         those keys holds a sample, and then as one trial whose values are the study's
         own reduction of them.
         """
-        cache = self.sample_cache.cache
+        cache = sample_cache.cache
         if cache is None or len(cache) == 0:
             return 0
         try:
@@ -2263,6 +2282,7 @@ class Bench(BenchPlotServer):
         study: optuna.Study,
         spec: SeedSpec,
         point_vars: Mapping[str, param.Parameter],
+        sample_cache: FutureCache,
     ) -> int:
         """Seed *study* with earlier evaluations. Returns count of added trials.
 
@@ -2270,7 +2290,7 @@ class Bench(BenchPlotServer):
         """
         left_out = LeftOut()
         added = self._warm_from_results(study, spec, point_vars, left_out)
-        added += self._warm_from_sample_cache(study, spec)
+        added += self._warm_from_sample_cache(study, spec, sample_cache)
         left_out.log()
         return added
 
@@ -2340,6 +2360,7 @@ class Bench(BenchPlotServer):
 
     def _run_optuna_job(
         self,
+        sample_cache: FutureCache,
         trial: optuna.trial.Trial,
         job_args: dict,
         repeat: int,
@@ -2376,10 +2397,11 @@ class Bench(BenchPlotServer):
         # here too, as an AssertionError on serial and a `None` subscript TypeError on
         # the pool. Only the message and the serial/parallel agreement improve. Making
         # optuna's catch selective is its own decision, not B3's.
-        return self.sample_cache.submit(job).result()
+        return sample_cache.submit(job).result()
 
     def _make_optuna_objective(
         self,
+        sample_cache: FutureCache,
         input_vars: list[param.Parameter],
         constant_inputs: dict,
         target_names: list[str],
@@ -2402,8 +2424,10 @@ class Bench(BenchPlotServer):
         recorded: set[str] = set()
 
         def run(trial: optuna.trial.Trial, job_args: dict, rep: int) -> dict:
-            result_dict = self._run_optuna_job(trial, job_args, rep, constant_inputs, tag)
-            if self.sample_cache.cache is not None:
+            result_dict = self._run_optuna_job(
+                sample_cache, trial, job_args, rep, constant_inputs, tag
+            )
+            if sample_cache.cache is not None:
                 key = self._build_cache_key({**job_args, "repeat": rep}, tag)
                 if key in recorded:
                     return result_dict

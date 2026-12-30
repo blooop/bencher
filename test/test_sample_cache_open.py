@@ -1,0 +1,43 @@
+"""The sample cache is opened by a run and handed to the code that uses it."""
+
+import pytest
+
+import bencher as bn
+
+
+class DoubleSweep(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
+    out = bn.ResultFloat()
+
+    def benchmark(self):
+        self.out = self.x * 2
+
+
+def test_clear_call_counts_before_any_run_is_a_no_op(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    bench = bn.Bench("no_run_yet", DoubleSweep())
+    assert bench.sample_cache is None
+    bench.clear_call_counts()
+
+
+def test_computing_samples_with_no_cache_open_names_the_cause(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    bench = bn.Bench("no_cache", DoubleSweep())
+    assert bench.sample_cache is None
+    with pytest.raises(RuntimeError, match="no sample cache is open"):
+        bench.calculate_benchmark_results(
+            bn.BenchCfg(), "now", "hash", bn.BenchRunCfg(auto_plot=False)
+        )
+
+
+def test_a_sweep_closes_the_cache_it_opened_and_counts_its_samples(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False, subsampling_divisions=3)
+    bench = bn.Bench("sweep", DoubleSweep(), run_cfg=run_cfg)
+    res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
+    assert res.n_attempted == 3
+    bench.clear_call_counts()
+    res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
+    assert res.n_attempted == 0
