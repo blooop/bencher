@@ -49,11 +49,26 @@ def test_computing_samples_with_no_cache_open_names_the_cause(tmp_path, monkeypa
 
 def test_a_sweep_closes_the_cache_it_opened_and_counts_its_samples(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
+    closed: list[FutureCache] = []
+    real_close = FutureCache.close
+
+    def recording_close(self: FutureCache) -> None:
+        closed.append(self)
+        real_close(self)
+
+    monkeypatch.setattr(FutureCache, "close", recording_close)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False, subsampling_divisions=3)
     bench = bn.Bench("sweep", DoubleSweep(), run_cfg=run_cfg)
     res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
     assert res.n_attempted == 3
+    opened = bench.sample_cache
+    assert opened is not None
+    assert closed
+    assert closed[-1] is opened
+    assert opened.worker_fn_call_count == 3
     bench.clear_call_counts()
+    assert opened.worker_fn_call_count == 0
+    assert opened.worker_wrapper_call_count == 0
     res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
     assert res.n_attempted == 0
 
