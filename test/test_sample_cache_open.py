@@ -30,9 +30,7 @@ def test_computing_samples_with_no_cache_open_names_the_cause(tmp_path, monkeypa
         )
 
 
-def test_a_sweep_closes_the_cache_it_opened_and_counts_its_samples(
-    tmp_path, monkeypatch
-) -> None:
+def test_a_sweep_closes_the_cache_it_opened_and_counts_its_samples(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     run_cfg = bn.BenchRunCfg(cache_samples=True, auto_plot=False, subsampling_divisions=3)
     bench = bn.Bench("sweep", DoubleSweep(), run_cfg=run_cfg)
