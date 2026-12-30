@@ -1073,7 +1073,7 @@ class Bench(BenchPlotServer):
         with phase_timer() as elapsed:
             sample_cache = self.sample_cache
             if sample_cache is None:
-                sample_cache = self.init_sample_cache(run_cfg)
+                sample_cache = self.sample_cache = self.init_sample_cache(run_cfg)
             if bench_cfg.clear_sample_cache:
                 self.clear_tag_from_sample_cache(bench_cfg.tag, run_cfg)
         timings.sample_cache_init_ms = elapsed()
@@ -1742,7 +1742,7 @@ class Bench(BenchPlotServer):
                 self.sample_cache.close()
         run_cfg_for_cache = deepcopy(run_cfg)
         run_cfg_for_cache.overwrite_sample_cache = False
-        sample_cache = self.init_sample_cache(run_cfg_for_cache)
+        sample_cache = self.sample_cache = self.init_sample_cache(run_cfg_for_cache)
         try:
             # --- determine optimisation directions --------------------------
             targets = bench_cfg.optuna_targets(as_var=True)

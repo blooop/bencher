@@ -3,6 +3,7 @@
 import pytest
 
 import bencher as bn
+from bencher.job import FutureCache
 
 
 class DoubleSweep(bn.ParametrizedSweep):
@@ -11,6 +12,22 @@ class DoubleSweep(bn.ParametrizedSweep):
 
     def benchmark(self):
         self.out = self.x * 2
+
+
+class MinimiseSweep(bn.ParametrizedSweep):
+    x = bn.FloatSweep(default=0, bounds=[0, 1])
+    out = bn.ResultFloat(direction=bn.OptDir.minimize)
+
+    def benchmark(self):
+        self.out = self.x * 2
+
+
+class OwnCacheBench(bn.Bench):
+    """A Bench that builds its own sample cache, as the init_sample_cache signature allows."""
+
+    def init_sample_cache(self, run_cfg: bn.BenchRunCfg) -> FutureCache:
+        self.own_cache = FutureCache(cache_samples=False, cache_name="sample_cache", tag_index=True)
+        return self.own_cache
 
 
 def test_clear_call_counts_before_any_run_is_a_no_op(tmp_path, monkeypatch) -> None:
@@ -39,3 +56,28 @@ def test_a_sweep_closes_the_cache_it_opened_and_counts_its_samples(tmp_path, mon
     bench.clear_call_counts()
     res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
     assert res.n_attempted == 0
+
+
+def test_a_sweep_uses_the_cache_that_an_overridden_init_sample_cache_returns(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(auto_plot=False, subsampling_divisions=2)
+    bench = OwnCacheBench("own_cache", DoubleSweep(), run_cfg=run_cfg)
+    res = bench.plot_sweep(input_vars=["x"], result_vars=["out"])
+    assert res.n_attempted == 2
+    assert bench.sample_cache is bench.own_cache
+
+
+def test_optimize_keeps_the_cache_that_an_overridden_init_sample_cache_returns(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_cfg = bn.BenchRunCfg(auto_plot=False, subsampling_divisions=2)
+    bench = OwnCacheBench("own_cache_opt", MinimiseSweep(), run_cfg=run_cfg)
+    bench.plot_sweep(input_vars=["x"], result_vars=["out"])
+    first_cache = bench.own_cache
+    result = bench.optimize(n_trials=2, warm_start=False, plot=False)
+    assert result is not None
+    assert bench.own_cache is not first_cache
+    assert bench.sample_cache is bench.own_cache
