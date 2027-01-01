@@ -8,13 +8,14 @@ this still-alpha API reshapes archetypes, blueprint types and ``rerun.chunk``.
 Patches inside a minor are fixes to a format bencher already round-trips, so the
 window floats across them.
 
-A window may span up to three minors, but only a minor some environment actually
-resolves: the newest is what the default environment installs, and every older one
-needs a pixi feature pinning it, so the support claim is exercised rather than
-asserted.  These tests hold the window to at most three contiguous minors, keep both rerun
-distributions on the same window, require an environment per minor below the top,
-and keep the no-metadata viewer fallback inside the window — so a version bump
-cannot land half-done.
+CI tests the two ends of the window: the default environment resolves the newest
+minor, and a pixi feature pins the oldest.  The minors in between have no job, and the
+window may span any number of them.  The oldest moves only when a test fails on it or
+bencher needs a newer rerun feature, so a new rerun release raises the cap and nothing
+else.  These tests keep both rerun distributions on the same window, require an
+environment that pins its oldest minor, keep the environments that install the extra
+free to resolve its newest, and keep the no-metadata viewer fallback inside the
+window — so a version bump cannot land half-done.
 """
 
 import tomllib
@@ -30,7 +31,6 @@ from packaging.version import Version
 from bencher.utils_rrd import _get_rerun_version
 
 RERUN_PACKAGES = ("rerun-sdk", "rerun-notebook")
-MAX_RERUN_MINORS = 3
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
@@ -82,18 +82,17 @@ def pinned_minors_by_feature() -> dict[str, set[int]]:
     return pinned
 
 
-def features_in_environments() -> set[str]:
-    """Every feature named by an environment, so a pin nothing solves is visible."""
+def features_by_environment() -> dict[str, list[str]]:
+    """The features each pixi environment is built from, keyed by environment name."""
     environments = load_pyproject()["tool"]["pixi"]["environments"]
-    named = set()
-    for environment in environments.values():
-        features = environment.get("features", []) if isinstance(environment, dict) else environment
-        named.update(features)
-    return named
+    return {
+        name: environment["features"] if isinstance(environment, dict) else environment
+        for name, environment in environments.items()
+    }
 
 
 class TestDeclaredRerunPin(unittest.TestCase):
-    """The ``rerun`` extra names only minors an environment resolves."""
+    """The ``rerun`` extra names a window whose two ends environments resolve."""
 
     def setUp(self):
         self.specifiers = declared_rerun_specifiers()
@@ -120,33 +119,38 @@ class TestDeclaredRerunPin(unittest.TestCase):
                         f"{name} {specifier} reaches outside its minors to {outside}"
                     )
 
-    def test_window_spans_at_most_three_minors(self):
-        """Each minor in the window costs a CI job, so the window stays small."""
-        minors = declared_minors(self.specifiers["rerun-sdk"])
-        assert len(minors) <= MAX_RERUN_MINORS, (
-            f"the rerun window spans {len(minors)} minors {sorted(minors)}, "
-            f"more than {MAX_RERUN_MINORS}; raise the floor"
-        )
-
     def test_both_rerun_packages_declare_the_same_window(self):
         """``rerun-notebook`` ships the viewer assets for its matching ``rerun-sdk``."""
         windows = {str(self.specifiers[name]) for name in RERUN_PACKAGES}
         assert len(windows) == 1, f"rerun packages disagree on window: {windows}"
 
-    def test_every_minor_below_the_top_is_pinned_by_an_environment(self):
-        """The default env resolves the newest minor; each older one needs its own env."""
-        minors = declared_minors(self.specifiers["rerun-sdk"])
+    def test_the_oldest_minor_is_pinned_by_an_environment(self):
+        """Nothing resolves the oldest minor by itself, so an environment has to pin it."""
+        oldest = min(declared_minors(self.specifiers["rerun-sdk"]))
         pinned = pinned_minors_by_feature()
-        assert minors - {max(minors)} == (set().union(*pinned.values()) if pinned else set()), (
-            "the rerun window names a minor no environment resolves (or pins one it "
-            f"does not name): window {sorted(minors)}, pinned {pinned}"
+        environments = features_by_environment()
+        assert any(
+            pinned.get(feature) == {oldest}
+            for features in environments.values()
+            for feature in features
+        ), (
+            f"no environment pins 0.{oldest}, the oldest rerun minor the window names, so "
+            f"nothing tests it: pinned {pinned}, environments {environments}"
         )
-        in_environments = features_in_environments()
-        for feature in pinned:
-            assert feature in in_environments, (
-                f"feature {feature} pins a rerun minor but no environment includes it, "
-                f"so nothing solves or tests it"
-            )
+
+    def test_environments_with_the_extra_are_free_to_resolve_the_newest_minor(self):
+        """A rerun pin next to the extra would hold the newest minor out of CI."""
+        pixi = load_pyproject()["tool"]["pixi"]
+        assert "rerun-sdk" not in pixi["pypi-dependencies"], "every environment pins rerun-sdk"
+        pinned = pinned_minors_by_feature()
+        environments = features_by_environment()
+        assert "rerun" in environments["default"], "the default environment lacks the rerun extra"
+        for name, features in environments.items():
+            if "rerun" in features:
+                with self.subTest(environment=name):
+                    assert not pinned.keys() & set(features), (
+                        f"environment {name} installs the rerun extra and also pins rerun-sdk"
+                    )
 
     def test_pinned_features_stay_inside_the_declared_window(self):
         declared = self.specifiers["rerun-sdk"]

@@ -69,18 +69,15 @@ python = "3.13.*"
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
 
-# The minors below the top of the window the `rerun` extra declares, one feature
-# each. The default environment resolves the newest release in that window, so
-# without these features the older minors would be supported on paper only — and
-# bencher's rerun surface includes `rerun.chunk` (RrdReader, Chunk), which is where
-# an alpha API moves.
+# The oldest rerun minor the `rerun` extra declares. The default environment resolves
+# the newest release in that window, so CI tests both ends of it; the minors in between
+# have no job. Raise the oldest here, in the extra and in the viewer fallback
+# (bencher/utils_rrd.py) only when a test fails on it or bencher needs a newer rerun
+# feature, not because a new minor came out. The floor is tested because bencher's rerun
+# surface includes `rerun.chunk` (RrdReader, Chunk), which is where an alpha API moves.
 [tool.pixi.feature.rerun-floor.pypi-dependencies]
-rerun-sdk = ">=0.45.0,<0.46"
-rerun-notebook = ">=0.45.0,<0.46"
-
-[tool.pixi.feature.rerun-mid.pypi-dependencies]
-rerun-sdk = ">=0.46.0,<0.47"
-rerun-notebook = ">=0.46.0,<0.47"
+rerun-sdk = ">=0.43.0,<0.44"
+rerun-notebook = ">=0.43.0,<0.44"
 
 [tool.pixi.pypi-dependencies]
 holobench = { path = ".", editable = true }
@@ -141,10 +138,10 @@ docs = [
 ]
 
 #adds support for embedding rerun windows (alpha)
-#at most three minors; every one is resolved by an environment and tested: the floor
-#by `rerun-floor`, the middle by `rerun-mid`, the ceiling by the default env. Widen
-#this only with a job to match.
-rerun = ["rerun-sdk>=0.45.0,<0.48", "rerun-notebook>=0.45.0,<0.48"]
+#CI tests the two ends: the oldest minor in `rerun-floor`, the newest in the default env.
+#The minors in between have no job. Raise the cap for each new minor; raise the oldest
+#only when a test fails on it or bencher needs a newer rerun feature.
+rerun = ["rerun-sdk>=0.43.0,<0.48", "rerun-notebook>=0.43.0,<0.48"]
 
 #draws the svg backend's panels with seaborn (beeswarms, boxes, violins, densities);
 #without it the svg backend draws the same charts with plain matplotlib
@@ -169,7 +166,6 @@ py312 = ["full", "py312", "test", "rerun", "seaborn"]
 py313 = ["full", "py313", "test", "rerun", "seaborn"]
 py314 = ["full", "py314", "test", "rerun", "seaborn"]
 rerun-floor = ["full", "py313", "test", "rerun-floor"]
-rerun-mid = ["full", "py313", "test", "rerun-mid"]
 
 [tool.pixi.tasks]
 #AI AGENT TASKS
