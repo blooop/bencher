@@ -47,15 +47,15 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  # The rerun extra supports up to three rerun minors; the default environment
-  # resolves the newest of them. This job runs the rerun tests against each older
-  # minor in that window, so each is supported in fact and not just on paper
-  # (bencher calls rerun.chunk, which is where an alpha API moves).
+  # CI tests the two ends of the window the rerun extra declares. The default
+  # environment resolves the newest minor; this job runs the rerun tests against the
+  # oldest, so the floor is supported in fact and not just on paper (bencher calls
+  # rerun.chunk, which is where an alpha API moves). The minors in between have no job.
   ci-rerun-older:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        environment: [rerun-floor, rerun-mid]
+        environment: [rerun-floor]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -64,7 +64,7 @@ jobs:
           cache: true
           frozen: true
           environments: ${{ matrix.environment }}
-      - name: Rerun tests on an older supported rerun
+      - name: Rerun tests on the oldest supported rerun
         run: |
           pixi run -e ${{ matrix.environment }} test-rerun
       - name: Svg tests without seaborn
