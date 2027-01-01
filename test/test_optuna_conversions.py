@@ -17,6 +17,7 @@ import bencher as bn
 from bencher.optuna_conversions import (
     _append_safe,
     _append_safe_sized,
+    cfg_from_optuna_trial,
     optuna_grid_search,
     param_importance,
     summarise_trial,
@@ -213,9 +214,6 @@ class TestSweepVarToSuggest(unittest.TestCase):
 
 class TestCfgFromOptunaTrial(unittest.TestCase):
     def test_creates_config(self):
-        # cfg_from_optuna_trial uses param.set_param which may not exist
-        # in newer param versions, so we test via the full optuna pipeline
-        # (bench_result_to_study) rather than calling it directly.
         bench = SweepCfg().to_bench()
         res = bench.plot_sweep(
             "test_optuna",
@@ -228,6 +226,13 @@ class TestCfgFromOptunaTrial(unittest.TestCase):
         study = res.bench_result_to_study(include_meta=True)
         assert isinstance(study, optuna.Study)
         assert len(study.trials) > 0
+
+    def test_sets_the_suggested_values(self):
+        """Every param version from 2.3 has no ``set_param``, so this must not need it."""
+        bench_cfg = bn.BenchCfg(input_vars=[SweepCfg.param.float_var], meta_vars=[])
+        trial = optuna.trial.FixedTrial({"float_var": 0.25})
+        cfg = cfg_from_optuna_trial(trial, bench_cfg, SweepCfg)
+        assert cfg.float_var == 0.25
 
 
 class TestParamImportance(unittest.TestCase):
