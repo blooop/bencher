@@ -33,6 +33,9 @@ IMPORT_NAME = {"scikit-learn": "sklearn", "pyyaml": "yaml"}
 # What `full` must install, spelled out here so that dropping a package from both
 # pyproject's `full` and HEAVY_PACKAGES still fails a test.
 EXPECTED_FULL = {"holoviews", "hvplot", "panel", "optuna", "plotly", "sklearn", "moviepy"}
+# In `full` only to cap a version that breaks panel. bencher never imports these, so they
+# need no `[full]` hint and are not in HEAVY_PACKAGES.
+CAP_ONLY = {"linkify-it-py"}
 # Declared by `full` only; the other HEAVY_PACKAGES come in with them.
 TRANSITIVE_HEAVY = {"bokeh", "scipy", "tornado"}
 
@@ -60,8 +63,8 @@ def test_the_full_extra_is_exactly_what_a_light_install_lacks() -> None:
     """
     full = {_import_name(r) for r in PROJECT["optional-dependencies"]["full"]}
     light = {_import_name(r) for r in PROJECT["dependencies"]}
-    assert full == EXPECTED_FULL
-    assert full == HEAVY_PACKAGES - TRANSITIVE_HEAVY
+    assert full == EXPECTED_FULL | CAP_ONLY
+    assert full - CAP_ONLY == HEAVY_PACKAGES - TRANSITIVE_HEAVY
     assert not light & HEAVY_PACKAGES
 
 

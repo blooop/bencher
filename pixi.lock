@@ -2098,6 +2098,7 @@ packages:
   - plotly>=5.15,<=7.3.0 ; extra == 'full'
   - scikit-learn>=1.2,<=1.9.1 ; extra == 'full'
   - moviepy>=2.1.2,<=2.2.1 ; extra == 'full'
+  - linkify-it-py<3 ; extra == 'full'
   - nbformat ; extra == 'test'
   - nbclient>=0.7,<=0.11.0 ; extra == 'test'
   - ipykernel ; extra == 'test'

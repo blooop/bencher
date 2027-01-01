@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it or bencher needs a newer rerun feature.
 
 ### Fixed
+- A new `pip install "holobench[full]"` can save a report again. pip installed
+  linkify-it-py 3.0.0, which breaks panel's Markdown panes, so the `full` extra now caps
+  it below 3.
 - `over_time` runs and points sweeps work on param 2.6, which raises an error for the unset
   doc of a variable that is named outside a class. Older param versions stored param's
   `Undefined` marker as the description of such a variable; now it has no description.

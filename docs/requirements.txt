@@ -6,7 +6,3 @@ sphinx_copybutton
 sphinxcontrib-mermaid
 playwright
 Pillow
-# linkify-it-py 3.0.0 removed LinkifyIt.pretest, which markdown-it-py still calls,
-# so panel Markdown panes fail while the examples build. Drop once markdown-it-py
-# supports 3.x.
-linkify-it-py<3
