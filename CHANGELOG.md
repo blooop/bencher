@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2027-01-01
+
+### Changed
+- **bencher accepts param 2.6.0**, plotly 7.3.0, diskcache 5.6.4 and pyyaml 6.0.5.
+  param 2.5 cannot load a result that param 2.6 wrote: clear the cache if you go back to
+  an older param.
+- **The `rerun` extra also accepts rerun-sdk and rerun-notebook 0.46 and 0.47**
+  (`>=0.43.0,<0.48`; before: `>=0.43.0,<0.46`). No version that 2.5.1 accepted is dropped.
+- The rerun window no longer has a limit of three minors. CI tests the oldest and the
+  newest; the minors in between have no CI job. The oldest moves only when a test fails on
+  it or bencher needs a newer rerun feature.
+
+### Fixed
+- `over_time` runs and points sweeps work on param 2.6, which raises an error for the unset
+  doc of a variable that is named outside a class. Older param versions stored param's
+  `Undefined` marker as the description of such a variable; now it has no description.
+- `with_bounds()` and `as_dim()` work on param 2.6 for a sweep that is named outside a class
+  and has no range or no default.
+- A sweep with `sample_values` that is named outside a class works in `plot_sweep` on
+  param 2.0 to 2.5.
+- `cfg_from_optuna_trial` works on param 2.3 and later, which have no `set_param`.
+
 ## [2.5.1] - 2026-12-18
 
 ### Fixed
