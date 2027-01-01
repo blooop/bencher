@@ -63,6 +63,7 @@ from bencher.variables.results import (
     ResultVec,
     result_missing_fill,
 )
+from bencher.variables.sweep_base import variable_doc
 from bencher.variables.time import TimeBase, TimeEvent, TimeSnapshot
 
 if TYPE_CHECKING:
@@ -1002,8 +1003,9 @@ class ResultCollector:
         dsvar.attrs["long_name"] = input_var.name
         if input_var.units is not None:
             dsvar.attrs["units"] = input_var.units
-        if input_var.__doc__ is not None:
-            dsvar.attrs["description"] = input_var.__doc__
+        description = variable_doc(input_var)
+        if description is not None:
+            dsvar.attrs["description"] = description
 
     def report_results(
         self, bench_res: BenchResult, print_xarray: bool, print_pandas: bool
