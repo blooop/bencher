@@ -179,7 +179,7 @@ def cfg_from_optuna_trial(
     cfg = cfg_type()
     for iv in bench_cfg.input_vars:
         if getattr(iv, "optimize", True):
-            cfg.param.set_param(iv.name, sweep_var_to_suggest(iv, trial))
+            cfg.param.update(**{iv.name: sweep_var_to_suggest(iv, trial)})
     for mv in bench_cfg.meta_vars:
         if getattr(mv, "optimize", True):
             sweep_var_to_suggest(mv, trial)

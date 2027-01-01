@@ -35,15 +35,23 @@ def __getattr__(name: str) -> list[int]:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def variable_doc(v: param.Parameter) -> str | None:
-    """Return the doc of a variable, or None when it has none.
+def _slot_or_none(v: param.Parameter, slot: str) -> Any:
+    """Return the value of a param slot of a variable, or None when it is not set.
 
     A variable that gets its name outside a class (``over_time``, a points sweep, ``box``)
-    has no class to inherit a doc from. To read its unset ``doc`` gives param's
-    ``Undefined`` marker up to param 2.5 and raises AttributeError from param 2.6.
+    has no class to inherit a slot from, so a slot that its constructor did not receive
+    stays unset. To read it gives param's ``Undefined`` marker up to param 2.5 and raises
+    AttributeError from param 2.6, where a copy or an unpickled variable can still hold
+    the marker.
     """
-    doc = getattr(v, "doc", None)
-    return doc if isinstance(doc, str) else None
+    value = getattr(v, slot, None)
+    # By type, not identity: up to param 2.3 a copy holds its own instance of the marker.
+    return None if isinstance(value, type(param.Undefined)) else value
+
+
+def variable_doc(v: param.Parameter) -> str | None:
+    """Return the doc of a variable, or None when it has none."""
+    return _slot_or_none(v, "doc")
 
 
 def describe_variable(
@@ -87,10 +95,10 @@ class SweepBase(param.Parameter):
         (not hard bounds) so that values outside the range are not rejected.
         This property provides a single access point.
         """
-        sb = getattr(self, "softbounds", None)
+        sb = _slot_or_none(self, "softbounds")
         if sb is not None:
             return tuple(sb)
-        b = getattr(self, "bounds", None)
+        b = _slot_or_none(self, "bounds")
         if b is not None:
             return tuple(b)
         return None
@@ -186,14 +194,14 @@ class SweepBase(param.Parameter):
                 params["values"] = self.values()
             else:
                 params["range"] = tuple(self.sweep_bounds)
-                params["default"] = self.default
+                params["default"] = _slot_or_none(self, "default")
 
         else:
             params["values"] = self.values()
-            params["default"] = self.default
+            params["default"] = _slot_or_none(self, "default")
 
-        if hasattr(self, "step"):
-            params["step"] = self.step
+        if hasattr(type(self), "step"):
+            params["step"] = _slot_or_none(self, "step")
 
         # TODO: investigate why passing the units as the dimension's unit stopped
         # working after a holoviews update.
@@ -214,7 +222,7 @@ class SweepBase(param.Parameter):
         output = deepcopy(self)
         # TODO: set up class properly. Slightly complicated due to slots
         output.samples = samples
-        if hasattr(output, "step"):
+        if hasattr(type(output), "step"):
             # TODO: clearing step here is a workaround; fix it properly.
             output.step = None
         return output
@@ -254,9 +262,11 @@ class SweepBase(param.Parameter):
             )
         low, high = self._coerce_bound(low), self._coerce_bound(high)
         output = deepcopy(self)
-        if hasattr(output, "softbounds"):
+        # Ask the class, not the instance: param 2.6 hides an unset slot of a variable
+        # that has a name but no class.
+        if hasattr(type(output), "softbounds"):
             output.softbounds = (low, high)
-        elif hasattr(output, "bounds"):
+        elif hasattr(type(output), "bounds"):
             output.bounds = (low, high)
         else:
             raise ValueError(
@@ -265,7 +275,7 @@ class SweepBase(param.Parameter):
             )
         if samples is not None:
             output.samples = samples
-        if hasattr(output, "step"):
+        if hasattr(type(output), "step"):
             output.step = None
         return output
 

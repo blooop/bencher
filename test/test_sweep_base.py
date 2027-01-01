@@ -1,4 +1,6 @@
+import pickle
 import unittest
+from copy import deepcopy
 
 import pytest
 from hypothesis import given, strategies as st
@@ -303,3 +305,55 @@ class TestSweepBase(unittest.TestCase):
         var.name = "x"
         assert variable_doc(var) == "the x"
         assert any("docs: the x" in line for line in describe_variable(var, True))
+
+
+def _named(var, name="x"):
+    var.name = name
+    return var
+
+
+# A variable named outside a class reaches bencher in each of these forms, and param 2.6
+# leaves a different set of its unset slots unreadable in each one.
+_NAMED_OUTSIDE_A_CLASS = {
+    "as_made": _named,
+    "copied": lambda var: deepcopy(_named(var)),
+    "copied_then_named": lambda var: _named(deepcopy(var)),
+    "unpickled": lambda var: pickle.loads(pickle.dumps(_named(var))),
+}
+
+
+@pytest.fixture(params=list(_NAMED_OUTSIDE_A_CLASS))
+def named_outside_a_class(request):
+    return _NAMED_OUTSIDE_A_CLASS[request.param]
+
+
+class TestVariableNamedOutsideAClass:
+    """An unset slot of a variable with a name but no class reads as "not set"."""
+
+    @pytest.mark.parametrize(
+        "make", [bn.FloatSweep, lambda: bn.FloatSweep(sample_values=[1.0, 2.0])]
+    )
+    def test_with_bounds_sets_a_first_range(self, named_outside_a_class, make):
+        var = named_outside_a_class(make())
+        assert var.with_bounds(0, 2, samples=3).sweep_bounds == (0.0, 2.0)
+
+    def test_with_bounds_still_rejects_a_sweep_without_a_range(self, named_outside_a_class):
+        with pytest.raises(ValueError, match="cannot override the range"):
+            named_outside_a_class(bn.BoolSweep()).with_bounds(0, 1)
+
+    @pytest.mark.parametrize("make", [bn.FloatSweep, bn.IntSweep])
+    def test_sample_values_need_no_bounds(self, named_outside_a_class, make):
+        var = named_outside_a_class(make(sample_values=[1, 2]))
+        assert var.sweep_bounds is None
+        assert var.hash_persistent() == _named(make(sample_values=[1, 2])).hash_persistent()
+        assert var.as_dim(compute_values=True).values == [1, 2]
+
+    def test_as_dim_without_a_default(self, named_outside_a_class):
+        dim = named_outside_a_class(bn.FloatSweep(bounds=(0, 1))).as_dim()
+        assert dim.range == (0, 1)
+        assert not dim.default
+
+    def test_as_dim_without_a_step(self, named_outside_a_class):
+        var = named_outside_a_class(bn.IntSweep(default=1, bounds=(1, 3)))
+        assert var.as_dim().step is None
+        assert list(var.as_dim(compute_values=True).values) == [1, 2, 3]
