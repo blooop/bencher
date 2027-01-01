@@ -35,6 +35,17 @@ def __getattr__(name: str) -> list[int]:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def variable_doc(v: param.Parameter) -> str | None:
+    """Return the doc of a variable, or None when it has none.
+
+    A variable that gets its name outside a class (``over_time``, a points sweep, ``box``)
+    has no class to inherit a doc from. To read its unset ``doc`` gives param's
+    ``Undefined`` marker up to param 2.5 and raises AttributeError from param 2.6.
+    """
+    doc = getattr(v, "doc", None)
+    return doc if isinstance(doc, str) else None
+
+
 def describe_variable(
     v: Parameterized, include_samples: bool, value: Any | None = None
 ) -> list[str]:
@@ -59,8 +70,9 @@ def describe_variable(
         sampling_str.append(f"{indent}value: {value}")
     if hasattr(v, "units") and v.units != "ul" and len(v.units) > 0:
         sampling_str.append(f"{indent}units: [{v.units}]")
-    if v.doc is not None:
-        sampling_str.append(f"{indent}docs: {v.doc}")
+    doc = variable_doc(v)
+    if doc is not None:
+        sampling_str.append(f"{indent}docs: {doc}")
     for i in range(len(sampling_str)):
         sampling_str[i] = f"{indent}{sampling_str[i]}"
     return sampling_str

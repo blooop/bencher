@@ -5,6 +5,7 @@ from hypothesis import given, strategies as st
 
 import bencher as bn
 from bencher.example.benchmark_data import AllSweepVars, PostprocessFn
+from bencher.variables.sweep_base import describe_variable, variable_doc
 
 
 class TestSweepBase(unittest.TestCase):
@@ -290,3 +291,15 @@ class TestSweepBase(unittest.TestCase):
             AllSweepVars.param.var_float([1, 2], bounds=(0, 5))
         with pytest.raises(ValueError, match="Cannot combine 'values' with 'bounds' or 'samples'"):
             AllSweepVars.param.var_float([1, 2], samples=3)
+
+    def test_variable_named_outside_a_class_has_no_doc(self):
+        """An unset doc reads as None, not as param's Undefined or an AttributeError."""
+        var = bn.box("x", 1.0, 0.5)
+        assert variable_doc(var) is None
+        assert not any("docs:" in line for line in describe_variable(var, True))
+
+    def test_variable_named_outside_a_class_keeps_its_doc(self):
+        var = bn.FloatSweep(bounds=(0, 1), doc="the x")
+        var.name = "x"
+        assert variable_doc(var) == "the x"
+        assert any("docs: the x" in line for line in describe_variable(var, True))
