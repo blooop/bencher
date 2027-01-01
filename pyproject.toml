@@ -84,6 +84,10 @@ rerun-notebook = ">=0.44.0,<0.45"
 
 [tool.pixi.pypi-dependencies]
 holobench = { path = ".", editable = true }
+# linkify-it-py 3.0.0 removed LinkifyIt.pretest, which markdown-it-py still calls, so
+# panel Markdown panes raise AttributeError. CI runs `pixi update`, so the cap must live
+# here. Drop it (and the one in docs/requirements.txt) once markdown-it-py supports 3.x.
+linkify-it-py = "<3"
 
 [project.optional-dependencies]
 # Plotting, HTML reports, the report server, optimisation and video: everything
